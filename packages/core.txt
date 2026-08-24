@@ -1,0 +1,27 @@
+# Runtime packages for the first vertical slice.
+# Lines beginning with # are ignored by the installer.
+hyprland
+uwsm
+quickshell
+hyprlock
+hyprpaper
+xdg-desktop-portal-hyprland
+kitty
+thunar
+ttf-fira-sans
+ttf-firacode-nerd
+pipewire
+wireplumber
+networkmanager
+bluez
+bluez-utils
+brightnessctl
+playerctl
+wl-clipboard
+cliphist
+grim
+slurp
+swappy
+libnotify
+polkit-kde-agent
+hyprpolkitagent

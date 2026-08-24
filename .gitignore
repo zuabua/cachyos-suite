@@ -1,0 +1,11 @@
+# Machine-local configuration
+hosts/local.env
+
+# Quickshell's generated language-server configuration
+config/quickshell/.qmlls.ini
+
+# Editor and temporary files
+*.swp
+*.tmp
+*~
+
