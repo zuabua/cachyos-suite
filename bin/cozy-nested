@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+readonly PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly PARENT_HYPRLAND_INSTANCE="${HYPRLAND_INSTANCE_SIGNATURE:-}"
+
+command -v Hyprland >/dev/null || {
+  printf 'Hyprland is not installed.\n' >&2
+  exit 1
+}
+
+command -v qs >/dev/null || {
+  printf 'Quickshell is not installed (expected the qs command).\n' >&2
+  exit 1
+}
+
+if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
+  printf 'Run cozy-nested from an existing Wayland session.\n' >&2
+  exit 1
+fi
+
+export COZY_NESTED=1
+export COZY_MOD=ALT
+export COZY_PROJECT_ROOT="${PROJECT_ROOT}"
+export COZY_QUICKSHELL_CONFIG="${PROJECT_ROOT}/config/quickshell"
+
+# Ignore physical monitor assignments. The nested compositor owns a virtual
+# Wayland output and should never rearrange the host session's displays.
+export COZY_PRIMARY_MONITOR=
+export COZY_SECONDARY_MONITOR=
+export COZY_PRIMARY_MODE=preferred
+export COZY_SECONDARY_MODE=preferred
+export COZY_PRIMARY_POSITION=0x0
+export COZY_SECONDARY_POSITION=auto-right
+export COZY_PRIMARY_SCALE=1
+export COZY_SECONDARY_SCALE=1
+
+printf '%s\n' \
+  'Starting nested Cozy session.' \
+  'Use Alt+Q for a terminal and Alt+Escape to exit the nested compositor.'
+
+hyprland_pid=''
+quickshell_pid=''
+
+cleanup() {
+  if [[ -n "${quickshell_pid}" ]] && kill -0 "${quickshell_pid}" 2>/dev/null; then
+    kill "${quickshell_pid}" 2>/dev/null || true
+  fi
+  if [[ -n "${hyprland_pid}" ]] && kill -0 "${hyprland_pid}" 2>/dev/null; then
+    kill "${hyprland_pid}" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT INT TERM
+
+Hyprland --config "${PROJECT_ROOT}/config/hypr/hyprland.lua" &
+hyprland_pid=$!
+
+readonly HYPR_RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr"
+instance_dir=''
+child_display=''
+
+for _ in {1..100}; do
+  while IFS= read -r lock_file; do
+    [[ -r "${lock_file}" ]] || continue
+    mapfile -t lock_data < "${lock_file}"
+    if [[ "${lock_data[0]:-}" == "${hyprland_pid}" ]]; then
+      instance_dir="$(dirname -- "${lock_file}")"
+      child_display="${lock_data[1]:-}"
+      break 2
+    fi
+  done < <(find "${HYPR_RUNTIME}" -mindepth 2 -maxdepth 2 -name hyprland.lock -type f 2>/dev/null)
+
+  kill -0 "${hyprland_pid}" 2>/dev/null || break
+  sleep 0.05
+done
+
+if [[ -z "${instance_dir}" || -z "${child_display}" ]]; then
+  printf 'Could not discover the nested Hyprland instance.\n' >&2
+  wait "${hyprland_pid}" || true
+  exit 1
+fi
+
+# The child compositor is a normal Wayland client of the parent. Wait for that
+# client to map, then fullscreen it so the virtual output starts at stable
+# dimensions instead of inheriting half of a tiled split.
+if [[ -n "${PARENT_HYPRLAND_INSTANCE}" ]] && command -v hyprctl >/dev/null && command -v jq >/dev/null; then
+  child_mapped=false
+  for _ in {1..100}; do
+    if HYPRLAND_INSTANCE_SIGNATURE="${PARENT_HYPRLAND_INSTANCE}" \
+      hyprctl -j clients 2>/dev/null \
+      | jq -e --argjson pid "${hyprland_pid}" '.[] | select(.pid == $pid and .mapped == true)' \
+      >/dev/null; then
+      child_mapped=true
+      break
+    fi
+    kill -0 "${hyprland_pid}" 2>/dev/null || break
+    sleep 0.05
+  done
+
+  if [[ "${child_mapped}" == true ]]; then
+    parent_provider="$(
+      HYPRLAND_INSTANCE_SIGNATURE="${PARENT_HYPRLAND_INSTANCE}" hyprctl status 2>/dev/null \
+        | sed -n 's/^configProvider:[[:space:]]*//p'
+    )"
+
+    if [[ "${parent_provider}" == lua ]]; then
+      HYPRLAND_INSTANCE_SIGNATURE="${PARENT_HYPRLAND_INSTANCE}" \
+        hyprctl dispatch "hl.dsp.focus({ window = \"pid:${hyprland_pid}\" })" >/dev/null 2>&1 || true
+      HYPRLAND_INSTANCE_SIGNATURE="${PARENT_HYPRLAND_INSTANCE}" \
+        hyprctl dispatch 'hl.dsp.window.fullscreen({ mode = "fullscreen", action = "set" })' >/dev/null 2>&1 || true
+    else
+      HYPRLAND_INSTANCE_SIGNATURE="${PARENT_HYPRLAND_INSTANCE}" \
+        hyprctl dispatch focuswindow "pid:${hyprland_pid}" >/dev/null 2>&1 || true
+      HYPRLAND_INSTANCE_SIGNATURE="${PARENT_HYPRLAND_INSTANCE}" \
+        hyprctl dispatch fullscreen 0 >/dev/null 2>&1 || true
+    fi
+  fi
+fi
+
+export HYPRLAND_INSTANCE_SIGNATURE="$(basename -- "${instance_dir}")"
+export WAYLAND_DISPLAY="${child_display}"
+
+printf 'Nested instance ready on %s; starting Quickshell.\n' "${WAYLAND_DISPLAY}"
+"${PROJECT_ROOT}/bin/cozy-shell" &
+quickshell_pid=$!
+
+wait "${hyprland_pid}"

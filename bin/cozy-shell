@@ -4,12 +4,14 @@ set -Eeuo pipefail
 
 readonly HOST_CONFIG="${XDG_CONFIG_HOME:-${HOME}/.config}/cozy/host.env"
 
-if [[ -r "${HOST_CONFIG}" ]]; then
+if [[ "${COZY_NESTED:-0}" != 1 && -r "${HOST_CONFIG}" ]]; then
   set -a
   # shellcheck disable=SC1090
   source "${HOST_CONFIG}"
   set +a
 fi
 
-exec qs -c "${XDG_CONFIG_HOME:-${HOME}/.config}/quickshell"
+readonly SHELL_CONFIG="${COZY_QUICKSHELL_CONFIG:-${XDG_CONFIG_HOME:-${HOME}/.config}/quickshell}"
+
+exec qs -c "${SHELL_CONFIG}"
 

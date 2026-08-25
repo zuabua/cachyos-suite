@@ -12,6 +12,8 @@ QtObject {
     readonly property color text: "#f3e9dc"
     readonly property color textMuted: "#b9aaa0"
     readonly property color accent: "#d08b68"
+    readonly property color accentSoft: "#45d08b68"
+    readonly property color accentBorder: "#88d08b68"
     readonly property color sage: "#9caf88"
     readonly property color danger: "#d47772"
 
@@ -25,12 +27,11 @@ QtObject {
     readonly property int spaceLg: 18
     readonly property int spaceXl: 24
 
-    readonly property int barHeight: 44
-    readonly property int barMargin: 10
+    readonly property int barHeight: 38
+    readonly property int barMargin: 6
     readonly property int animationFast: 120
     readonly property int animationNormal: 190
 
     readonly property string fontFamily: "Fira Sans"
     readonly property string monoFamily: "FiraCode Nerd Font"
 }
-

@@ -6,7 +6,13 @@ import "components"
 
 ShellRoot {
     Variants {
-        variants: Quickshell.screens
+        model: Quickshell.screens
+
+        Wallpaper {}
+    }
+
+    Variants {
+        model: Quickshell.screens
 
         Bar {}
     }

@@ -3,6 +3,11 @@
 This roadmap is intentionally layered. A keybind or idea appearing in
 `KEYBINDS.md` does not imply that it belongs in the first release.
 
+Visual design currently comes before deep system integration. Every interface
+added during this phase must also be recorded in
+[`docs/FEATURE_STATUS.md`](docs/FEATURE_STATUS.md), where visual prototypes are
+kept distinct from functional and daily-driver-ready features.
+
 ## Milestone 0 — Project foundation
 
 - [ ] Choose a project name.

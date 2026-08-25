@@ -13,25 +13,53 @@ Rectangle {
     readonly property int volumePercent: available ? Math.round(sink.audio.volume * 100) : 0
 
     implicitWidth: content.implicitWidth + Theme.spaceLg * 2
-    implicitHeight: 30
-    radius: 15
+    implicitHeight: 28
+    radius: 14
     color: hover.hovered ? Theme.surfaceHover : "transparent"
 
     PwObjectTracker { objects: [Pipewire.defaultAudioSink] }
 
     Row {
         id: content
-        anchors.centerIn: parent
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.verticalCenter: parent.verticalCenter
+        height: parent.height
         spacing: Theme.spaceSm
 
-        Text {
-            text: !root.available ? "?" : (root.muted ? "×" : (root.volumePercent > 55 ? "●" : "◐"))
-            color: root.muted ? Theme.danger : Theme.sage
-            font.family: Theme.monoFamily
-            font.pixelSize: 13
+        Item {
+            width: 12
+            height: parent.height
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 10
+                height: 10
+                radius: 5
+                color: Theme.sage
+                visible: root.available && !root.muted
+                clip: true
+
+                Rectangle {
+                    anchors.right: parent.right
+                    width: parent.width / 2
+                    height: parent.height
+                    color: Theme.surface
+                }
+            }
+
+            Text {
+                anchors.centerIn: parent
+                text: root.available ? "×" : "?"
+                visible: !root.available || root.muted
+                color: root.muted ? Theme.danger : Theme.textMuted
+                font.family: Theme.monoFamily
+                font.pixelSize: 13
+            }
         }
 
         Text {
+            height: parent.height
+            verticalAlignment: Text.AlignVCenter
             text: root.available ? root.volumePercent + "%" : "audio"
             color: Theme.text
             font.family: Theme.monoFamily
@@ -43,4 +71,3 @@ Rectangle {
     HoverHandler { id: hover }
     TapHandler { onTapped: root.toggled() }
 }
-

@@ -14,9 +14,9 @@ PopupWindow {
     anchor.item: anchorItem
     anchor.edges: Edges.Bottom | Edges.Right
     anchor.gravity: Edges.Bottom | Edges.Left
-    anchor.margins.top: Theme.spaceSm
-    width: 320
-    height: 168
+    anchor.margins.top: Theme.spaceXl + 6
+    implicitWidth: 286
+    implicitHeight: 135
     color: "transparent"
     grabFocus: true
 
@@ -40,17 +40,20 @@ PopupWindow {
 
         Column {
             anchors.fill: parent
-            anchors.margins: Theme.spaceXl
-            spacing: Theme.spaceLg
+            anchors.margins: Theme.spaceLg
+            spacing: Theme.spaceMd
 
-            Row {
+            Item {
                 width: parent.width
-                spacing: Theme.spaceMd
+                height: 40
 
                 Rectangle {
-                    width: 42
-                    height: 42
-                    radius: 14
+                    id: muteButton
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 38
+                    height: 38
+                    radius: 13
                     color: Theme.surfaceHover
 
                     Text {
@@ -67,7 +70,11 @@ PopupWindow {
                 }
 
                 Column {
-                    width: parent.width - 54
+                    anchors.left: muteButton.right
+                    anchors.leftMargin: Theme.spaceMd
+                    anchors.right: percentage.left
+                    anchors.rightMargin: Theme.spaceMd
+                    anchors.verticalCenter: parent.verticalCenter
                     spacing: 3
 
                     Text {
@@ -86,6 +93,16 @@ PopupWindow {
                         font.family: Theme.fontFamily
                         font.pixelSize: 12
                     }
+                }
+
+                Text {
+                    id: percentage
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.available ? Math.round(root.sink.audio.volume * 100) + "%" : "--"
+                    color: Theme.textMuted
+                    font.family: Theme.monoFamily
+                    font.pixelSize: 12
                 }
             }
 
@@ -125,15 +142,6 @@ PopupWindow {
                     border.color: Theme.accent
                 }
             }
-
-            Text {
-                anchors.right: parent.right
-                text: root.available ? Math.round(root.sink.audio.volume * 100) + "%" : "Unavailable"
-                color: Theme.textMuted
-                font.family: Theme.monoFamily
-                font.pixelSize: 12
-            }
         }
     }
 }
-

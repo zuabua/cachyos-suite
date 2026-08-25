@@ -6,9 +6,12 @@ readonly PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly CONFIG_ROOT="${XDG_CONFIG_HOME:-${HOME}/.config}"
 readonly LOCAL_BIN="${HOME}/.local/bin"
 readonly BACKUP_ROOT="${XDG_STATE_HOME:-${HOME}/.local/state}/cozy-desktop/backups"
+readonly INSTALL_ID="$(date +%Y%m%d-%H%M%S)-$$"
+readonly INSTALL_RECORD="${BACKUP_ROOT}/${INSTALL_ID}/install.paths"
 
 DRY_RUN=false
 INSTALL_PACKAGES=false
+LAST_BACKUP=""
 
 usage() {
   printf '%s\n' \
@@ -35,14 +38,28 @@ run() {
 
 backup_path() {
   local target="$1"
-  local stamp backup
+  local backup
 
+  LAST_BACKUP=""
   [[ -e "${target}" || -L "${target}" ]] || return 0
-  stamp="$(date +%Y%m%d-%H%M%S)"
-  backup="${BACKUP_ROOT}/${stamp}${target}"
+  backup="${BACKUP_ROOT}/${INSTALL_ID}/original${target}"
   log "Backing up ${target} to ${backup}"
   run mkdir -p -- "$(dirname -- "${backup}")"
   run mv -- "${target}" "${backup}"
+  LAST_BACKUP="${backup}"
+}
+
+record_path() {
+  local target="$1"
+  local backup="$2"
+
+  if [[ "${DRY_RUN}" == true ]]; then
+    printf '[dry-run] record %q -> %q\n' "${target}" "${backup:-no previous path}"
+    return
+  fi
+
+  mkdir -p -- "$(dirname -- "${INSTALL_RECORD}")"
+  printf '%s|%s\n' "${target}" "${backup}" >> "${INSTALL_RECORD}"
 }
 
 link_path() {
@@ -55,6 +72,7 @@ link_path() {
   fi
 
   backup_path "${target}"
+  record_path "${target}" "${LAST_BACKUP}"
   run mkdir -p -- "$(dirname -- "${target}")"
   run ln -s -- "${source}" "${target}"
   log "Linked ${target}"
@@ -105,6 +123,7 @@ link_path "${PROJECT_ROOT}/config/hypr" "${CONFIG_ROOT}/hypr"
 link_path "${PROJECT_ROOT}/config/quickshell" "${CONFIG_ROOT}/quickshell"
 link_path "${PROJECT_ROOT}/config/hyprlock" "${CONFIG_ROOT}/hyprlock"
 link_path "${PROJECT_ROOT}/bin/cozy-shell" "${LOCAL_BIN}/cozy-shell"
+link_path "${PROJECT_ROOT}/bin/cozy-nested" "${LOCAL_BIN}/cozy-nested"
 run mkdir -p -- "${CONFIG_ROOT}/cozy"
 
 if [[ ! -e "${PROJECT_ROOT}/hosts/local.env" ]]; then

@@ -54,6 +54,10 @@ See [ROADMAP.md](ROADMAP.md) for implementation scope,
 [KEYBINDS.md](KEYBINDS.md) for the existing keybind reference. Early VM setup
 instructions are in [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
+For isolated visual development inside an existing Wayland session, run
+`./bin/cozy-nested`. This opens the experimental desktop in a nested Hyprland
+window without linking or replacing the current user's configuration.
+
 ## Current status
 
 The first development slice now contains a bootstrap installer, Hyprland 0.55+

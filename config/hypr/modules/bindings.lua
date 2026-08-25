@@ -1,4 +1,6 @@
-local mod = "SUPER"
+-- ALT avoids collisions with the parent compositor in a nested session.
+local mod = os.getenv("COZY_MOD") or "SUPER"
+local nested = os.getenv("COZY_NESTED") == "1"
 local directions = {
   h = "l",
   j = "d",
@@ -73,3 +75,8 @@ hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("playerctl previous"), { locked = true 
 hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("brightnessctl set 5%+"), { locked = true, repeating = true })
 hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("brightnessctl set 5%-"), { locked = true, repeating = true })
 
+if nested then
+  hl.bind(mod .. " + ESCAPE", hl.dsp.exit(), {
+    description = "Exit nested Cozy session",
+  })
+end
