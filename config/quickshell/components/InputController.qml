@@ -4,6 +4,7 @@ Item {
     id: root
     property string layout: "dk"
     property real sensitivity: 0
+    property bool mouseAcceleration: true
     property bool naturalScroll: true
     property bool tapToClick: true
     property var devices: ({ "keyboards": [], "mice": [], "touch": [] })
@@ -12,6 +13,7 @@ Item {
 
     function read(value) {
         root.layout = value.layout || "dk"; root.sensitivity = Number(value.sensitivity || 0);
+        root.mouseAcceleration = value.acceleration !== false;
         root.naturalScroll = value.natural_scroll !== false; root.tapToClick = value.tap_to_click !== false;
         root.devices = value.devices || root.devices; root.error = "";
     }
@@ -20,7 +22,9 @@ Item {
         if (saveCommand.running) return;
         root.error = "";
         saveCommand.execute(["save", "--layout", root.layout,
-            "--sensitivity", String(root.sensitivity), root.naturalScroll ? "--natural-scroll" : "--no-natural-scroll",
+            "--sensitivity", String(root.sensitivity),
+            root.mouseAcceleration ? "--acceleration" : "--no-acceleration",
+            root.naturalScroll ? "--natural-scroll" : "--no-natural-scroll",
             root.tapToClick ? "--tap-to-click" : "--no-tap-to-click"]);
     }
     HelperCommand {

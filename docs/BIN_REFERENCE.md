@@ -179,10 +179,12 @@ the exact previous file.
 ### [`cozy-input`](../bin/cozy-input) — keyboard and pointer preferences
 
 Reports Hyprland input devices and reads/writes the machine-local keyboard
-layout, pointer sensitivity, natural-scrolling, and tap-to-click values.
+layout, pointer sensitivity, mouse-acceleration, natural-scrolling, and
+tap-to-click values.
 
 - Normal caller: Input and Keyboard settings.
 - Commands: `status`; `save --layout LAYOUT --sensitivity N
+  [--acceleration|--no-acceleration]
   [--natural-scroll|--no-natural-scroll]
   [--tap-to-click|--no-tap-to-click]`.
 - State: `~/.config/cozy/host.env`.

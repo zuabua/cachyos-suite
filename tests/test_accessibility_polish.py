@@ -107,6 +107,8 @@ class AccessibilityPolishTests(unittest.TestCase):
         self.assertIn('root.controller.refreshCatalog()', overlay)
         self.assertIn('root.controller.refreshSelections()', overlay)
         self.assertIn('saved wallpaper is kept for reconnection', overlay)
+        self.assertIn("point.x < drawer.x", overlay)
+        self.assertIn("point.y > drawer.y + drawer.height", overlay)
 
     def test_doctor_accepts_the_current_bar_schema(self) -> None:
         doctor = (PROJECT_ROOT / "install" / "doctor.sh").read_text(

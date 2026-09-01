@@ -107,7 +107,15 @@ PanelWindow {
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
     Shortcut { sequence: "Escape"; onActivated: root.close() }
-    TapHandler { onTapped: root.close() }
+    TapHandler {
+        onTapped: function(eventPoint) {
+            const point = eventPoint.position;
+            if (point.x < drawer.x || point.y < drawer.y
+                    || point.x > drawer.x + drawer.width
+                    || point.y > drawer.y + drawer.height)
+                root.close();
+        }
+    }
 
     Timer {
         interval: 3000

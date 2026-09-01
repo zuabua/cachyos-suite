@@ -1002,6 +1002,19 @@ PanelWindow {
                 }
                 SettingsToggle {
                     width: parent.width
+                    title: "Mouse acceleration"
+                    description: checked
+                        ? "Adaptive movement: faster motion travels farther"
+                        : "Flat movement: distance is independent of speed"
+                    checked: inputController.mouseAcceleration
+                    available: !inputController.busy
+                    onToggled: function(checked) {
+                        inputController.mouseAcceleration = checked;
+                        inputController.save();
+                    }
+                }
+                SettingsToggle {
+                    width: parent.width
                     title: "Natural scrolling"
                     description: "Move content in the direction of your fingers"
                     checked: inputController.naturalScroll

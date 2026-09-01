@@ -10,6 +10,7 @@ hl.config({
     kb_layout = host.COZY_KB_LAYOUT or "dk",
     follow_mouse = 1,
     sensitivity = tonumber(host.COZY_POINTER_SENSITIVITY) or 0,
+    accel_profile = bool_value(host.COZY_POINTER_ACCELERATION, true) and "adaptive" or "flat",
     touchpad = {
       natural_scroll = bool_value(host.COZY_TOUCHPAD_NATURAL_SCROLL, true),
       tap_to_click = bool_value(host.COZY_TOUCHPAD_TAP_TO_CLICK, true),

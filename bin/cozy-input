@@ -16,6 +16,7 @@ HOME = Path.home()
 CONFIG_ROOT = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
 HOST_LINK = CONFIG_ROOT / "cozy/host.env"
 DEFAULTS = {"COZY_KB_LAYOUT": "dk", "COZY_POINTER_SENSITIVITY": "0",
+            "COZY_POINTER_ACCELERATION": "true",
             "COZY_TOUCHPAD_NATURAL_SCROLL": "true", "COZY_TOUCHPAD_TAP_TO_CLICK": "true"}
 
 class InputError(RuntimeError): pass
@@ -55,6 +56,7 @@ def save(args: argparse.Namespace) -> None:
         raise InputError("Keyboard layout must be a short XKB layout name")
     if args.sensitivity not in (-0.5, 0.0, 0.5): raise InputError("Sensitivity must be -0.5, 0, or 0.5")
     updates = {"COZY_KB_LAYOUT": args.layout, "COZY_POINTER_SENSITIVITY": f"{args.sensitivity:g}",
+               "COZY_POINTER_ACCELERATION": str(args.acceleration).lower(),
                "COZY_TOUCHPAD_NATURAL_SCROLL": str(args.natural_scroll).lower(),
                "COZY_TOUCHPAD_TAP_TO_CLICK": str(args.tap_to_click).lower()}
     try:
@@ -74,6 +76,7 @@ def save(args: argparse.Namespace) -> None:
 def status() -> dict[str, object]:
     values = read_env()
     return {"layout": values["COZY_KB_LAYOUT"], "sensitivity": float(values["COZY_POINTER_SENSITIVITY"]),
+            "acceleration": values["COZY_POINTER_ACCELERATION"] == "true",
             "natural_scroll": values["COZY_TOUCHPAD_NATURAL_SCROLL"] == "true",
             "tap_to_click": values["COZY_TOUCHPAD_TAP_TO_CLICK"] == "true", "devices": devices()}
 
@@ -81,6 +84,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="cozy-input"); subs = parser.add_subparsers(dest="command", required=True)
     subs.add_parser("status"); save_parser = subs.add_parser("save")
     save_parser.add_argument("--layout", required=True); save_parser.add_argument("--sensitivity", type=float, required=True)
+    save_parser.add_argument("--acceleration", action=argparse.BooleanOptionalAction, default=True)
     save_parser.add_argument("--natural-scroll", action=argparse.BooleanOptionalAction, default=True)
     save_parser.add_argument("--tap-to-click", action=argparse.BooleanOptionalAction, default=True)
     args = parser.parse_args()
