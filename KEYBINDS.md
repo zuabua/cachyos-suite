@@ -46,7 +46,7 @@ Pure reference. No prose. For the "why" and walkthroughs, see [README.md](README
 | `Super+E` | Launch file manager (thunar) |
 | `Super+R` | Open the Cozy application launcher |
 | `Super+W` | Wallpaper picker (waypaper) |
-| `Super+.` | Emoji picker (bemoji + wtype injects into focused window) |
+| `Super+.` | Emoji picker (rofimoji + fuzzel; wtype injects into focused window) |
 | `Super+Shift+C` | Color picker (hyprpicker → hex copied to clipboard) |
 | `Super+Shift+M` | Power menu (lock / suspend / logout / reboot / shutdown) |
 | `Ctrl+Alt+L` | Lock screen (hyprlock) |

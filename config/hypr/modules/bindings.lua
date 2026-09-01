@@ -76,6 +76,7 @@ hl.bind(mod .. " + E", hl.dsp.exec_cmd("thunar"), { description = "Open files" }
 hl.bind(mod .. " + R", hl.dsp.exec_cmd("cozy-ipc shell launcher toggle"), { description = "Open application launcher" })
 hl.bind(mod .. " + V", hl.dsp.exec_cmd("cozy-ipc shell clipboard toggle"), { description = "Open clipboard history" })
 hl.bind(mod .. " + W", hl.dsp.exec_cmd("cozy-ipc shell wallpaper toggle"), { description = "Open wallpaper picker" })
+hl.bind(mod .. " + period", hl.dsp.exec_cmd("rofimoji --selector fuzzel --action type --typer wtype"), { description = "Open emoji picker" })
 hl.bind(mod .. " + F1", hl.dsp.exec_cmd("cozy-ipc shell keybinds toggle"), { description = "Open keybind search" })
 hl.bind(mod .. " + SPACE", hl.dsp.exec_cmd("cozy-ipc shell inbox toggle"), { description = "Open universal inbox capture" })
 hl.bind(mod .. " + N", hl.dsp.exec_cmd("cozy-ipc shell notifications toggle"), { description = "Toggle Quiet mode" })

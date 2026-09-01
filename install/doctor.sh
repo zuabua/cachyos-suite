@@ -69,6 +69,8 @@ check_link "${XDG_CONFIG_HOME:-${HOME}/.config}/gtk-4.0/gtk.css" \
   "${XDG_CONFIG_HOME:-${HOME}/.config}/cozy/generated/gtk4-colors.css"
 check_link "${XDG_CONFIG_HOME:-${HOME}/.config}/gtk-4.0/gtk-typography.css" \
   "${XDG_CONFIG_HOME:-${HOME}/.config}/cozy/generated/gtk-typography.css"
+check_link "${XDG_CONFIG_HOME:-${HOME}/.config}/fuzzel/fuzzel.ini" \
+  "${XDG_CONFIG_HOME:-${HOME}/.config}/cozy/generated/fuzzel.ini"
 check_link "${XDG_CONFIG_HOME:-${HOME}/.config}/environment.d/90-cozy.conf" \
   "${PROJECT_ROOT}/config/environment.d/90-cozy.conf"
 check_link "${XDG_DATA_HOME:-${HOME}/.local/share}/icons/Cozy" \

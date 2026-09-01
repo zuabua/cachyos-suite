@@ -55,6 +55,10 @@ ddcutil
 playerctl
 wl-clipboard
 cliphist
+rofimoji
+fuzzel
+wtype
+noto-fonts-emoji
 grim
 slurp
 swappy

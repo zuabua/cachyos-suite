@@ -130,6 +130,12 @@ OCR uses Tesseract with the `eng`, `jpn`, and `jpn_vert` trained-data packages.
 Check the installed models with `cozy capture ocr-status`. Vertical mode is
 separate because it uses the vertical Japanese model and page segmentation.
 
+## Emoji picker
+
+Press `Super+.` to open the searchable emoji picker. Selecting an emoji types
+it directly into the window that was focused when the picker opened. The
+picker uses rofimoji with its native Wayland fuzzel selector and wtype typer.
+
 ## Clipboard history and privacy
 
 Press `Super+V` to open the clipboard history picker. Use the arrow keys to

@@ -51,6 +51,7 @@ class ThemeTypographyTests(unittest.TestCase):
                 gtk = (self.generated / "gtk-typography.css").read_text(encoding="utf-8")
                 lock = (self.generated / "hyprlock-style.conf").read_text(encoding="utf-8")
                 sddm = (self.generated / "sddm-theme.conf").read_text(encoding="utf-8")
+                fuzzel = (self.generated / "fuzzel.ini").read_text(encoding="utf-8")
                 self.assertIn(f"font_family {tokens['terminalFamily']}", kitty)
                 self.assertIn(f'font-family: "{tokens["fontFamily"]}"', gtk)
                 self.assertIn(f"$cozyFont = {tokens['fontFamily']}", lock)
@@ -59,6 +60,14 @@ class ThemeTypographyTests(unittest.TestCase):
                 self.assertIn("$cozyDotsRounding = -1", lock)
                 self.assertIn(f"Font={tokens['fontFamily']}", sddm)
                 self.assertIn(f"MonoFont={tokens['monoFamily']}", sddm)
+                self.assertIn(f"font={tokens['fontFamily']}:", fuzzel)
+                self.assertIn(f"radius={tokens['radiusMedium']}", fuzzel)
+                self.assertIn(f"selection-radius={tokens['radiusSmall']}", fuzzel)
+                checked = subprocess.run(
+                    ["fuzzel", "--config", str(self.generated / "fuzzel.ini"), "--check-config"],
+                    text=True, capture_output=True, check=False, timeout=10,
+                )
+                self.assertEqual(checked.returncode, 0, checked.stderr)
                 self.assertIn(f"RadiusLarge={tokens['radiusLarge']}", sddm)
                 self.assertIn(
                     f"Angular={str(tokens['monochromeBar']).lower()}", sddm
@@ -140,6 +149,34 @@ class ThemeTypographyTests(unittest.TestCase):
             expected = f'${{CONFIG_ROOT}}/gtk-{version}/gtk-typography.css'
             self.assertIn(expected, bootstrap)
             self.assertIn(f'/gtk-{version}/gtk-typography.css"', doctor)
+        self.assertIn('${CONFIG_ROOT}/fuzzel/fuzzel.ini', bootstrap)
+        self.assertIn('/fuzzel/fuzzel.ini"', doctor)
+
+    def test_p10k_recoloring_preserves_multibyte_git_status_symbols(self) -> None:
+        result = self.run_theme("apply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        adapter = self.generated / "p10k-colors.zsh"
+        script = (
+            "my_git_formatter() { local color='%76F'; print -rn -- '⇡'; }\n"
+            f"source {adapter}\n"
+            "my_git_formatter\n"
+        )
+        rendered = subprocess.run(
+            ["zsh", "-f", "-c", script],
+            text=True, capture_output=True, check=False, timeout=10,
+        )
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        self.assertEqual(rendered.stdout, "⇡")
+
+    def test_emoji_picker_is_installed_and_bound(self) -> None:
+        packages = (PROJECT_ROOT / "packages" / "core.txt").read_text(encoding="utf-8")
+        bindings = (
+            PROJECT_ROOT / "config" / "hypr" / "modules" / "bindings.lua"
+        ).read_text(encoding="utf-8")
+        for package in ("rofimoji", "fuzzel", "wtype", "noto-fonts-emoji"):
+            self.assertRegex(packages, rf"(?m)^{re.escape(package)}$")
+        self.assertIn('mod .. " + period"', bindings)
+        self.assertIn("rofimoji --selector fuzzel --action type --typer wtype", bindings)
 
     def test_thunar_thumbnailer_and_image_viewer_are_desktop_defaults(self) -> None:
         packages = (PROJECT_ROOT / "packages" / "core.txt").read_text(encoding="utf-8")
