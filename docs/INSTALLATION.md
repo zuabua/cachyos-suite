@@ -245,12 +245,14 @@ it after a theme change when you also want the login screen to match.
 
 The bootstrap links the Kitty, tmux, Zsh, Atuin, Yazi, and Neovim
 configurations. Zsh uses `Ctrl-R` and `Ctrl-Up` for Atuin while leaving plain Up
-on local shell history; fzf provides `Ctrl-T` and `Alt-C`. An existing
-`~/.p10k.zsh` is reused so a personalized Powerlevel10k prompt survives the
-managed Zsh setup. A generated color overlay makes that layout follow the
-active Cozy palette. The same palette controls command highlighting, shell
-completion, and `ls`/eza file-type colors. Run `y` instead of `yazi` when you
-want the shell to follow the directory selected in Yazi.
+on local shell history; fzf provides `Ctrl-T` and `Alt-C`. The authored
+Powerlevel10k layout is stored at `config/zsh/p10k.zsh` and linked to
+`~/.p10k.zsh`, so its exact layout follows the repository to a new machine.
+Running `p10k configure` updates that managed file through the link. A generated
+color overlay makes the layout follow the active Cozy palette. The same palette
+controls command highlighting, shell completion, and `ls`/eza file-type colors.
+Run `y` instead of `yazi` when you want the shell to follow the directory
+selected in Yazi.
 
 LazyVim stays close to its upstream defaults while adding a Cozy dashboard,
 shared palette, rounded floating surfaces, project navigation, completion,
@@ -273,9 +275,12 @@ required for the initial editor sync.
 
 On a fresh machine, the first Cozy session opens a setup card on the focused
 monitor. It discovers connected displays, lets you assign primary and optional
-secondary outputs, opens the wallpaper picker, and saves the staged idle
-timings. Press **Skip for now** to leave the existing machine configuration
-unchanged. Run `cozy-setup reset` if you want to open the wizard again later.
+secondary outputs, and offers independent resolution, refresh-rate, scale, and
+placement controls. Display changes use the same 15-second keep-or-revert
+preview as Cozy Settings. The wizard also opens the wallpaper picker and saves
+the staged idle timings. Press **Skip for now** to leave the existing machine
+configuration unchanged. Run `cozy-setup reset` if you want to open the wizard
+again later.
 
 The unified `cozy` command also exposes the other controls, for example
 `cozy theme status`, `cozy mode get`, and `cozy idle status`. The direct

@@ -163,14 +163,16 @@ bar. State migrations keep older layout files usable.
 
 ### [`cozy-display`](../bin/cozy-display) — reversible display preview
 
-Calculates monitor positions/scales, writes a temporary host configuration,
-reloads Hyprland, and starts a 15-second watchdog. `confirm` keeps the preview;
-`revert` or timeout restores the exact previous file.
+Calculates monitor positions from each output's independently selected mode and
+scale, writes a temporary host configuration, reloads Hyprland, and starts a
+15-second watchdog. `confirm` keeps the preview; `revert` or timeout restores
+the exact previous file.
 
 - Normal caller: Cozy Settings → Displays.
 - Commands: `preview --primary NAME [--secondary NAME] [--placement ...]
-  [--primary-scale N] [--secondary-scale N] [--dry-run]`, `confirm TOKEN`,
-  `revert [TOKEN]`, `watchdog TOKEN`.
+  [--primary-mode MODE] [--secondary-mode MODE] [--primary-scale N]
+  [--secondary-scale N] [--dry-run]`, `confirm TOKEN`, `revert [TOKEN]`,
+  `watchdog TOKEN`.
 - State: private files under `$XDG_RUNTIME_DIR/cozy-display-$UID/`; confirmed
   changes remain in `~/.config/cozy/host.env`.
 

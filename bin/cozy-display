@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -19,6 +20,7 @@ PENDING = STATE_ROOT / "pending.json"
 ORIGINAL_HOST = STATE_ROOT / "original-host.env"
 HOST_LINK = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "cozy/host.env"
 SCALES = {1.0, 1.25, 1.5, 1.75, 2.0}
+MODE_PATTERN = re.compile(r"^(\d+)x(\d+)@(\d+(?:\.\d+)?)(?:Hz)?$")
 
 
 class DisplayError(RuntimeError):
@@ -51,14 +53,24 @@ def atomic_bytes(path: Path, value: bytes) -> None:
 
 
 def position_layout(primary: dict[str, object], secondary: dict[str, object] | None,
-                    primary_scale: float, secondary_scale: float, placement: str) -> dict[str, str]:
+                    primary_scale: float, secondary_scale: float, placement: str,
+                    primary_mode: str = "preferred", secondary_mode: str = "preferred") -> dict[str, str]:
     positions = {str(primary["name"]): "0x0"}
     if secondary is None:
         return positions
-    pw = round(float(primary.get("width", 0)) / primary_scale)
-    ph = round(float(primary.get("height", 0)) / primary_scale)
-    sw = round(float(secondary.get("width", 0)) / secondary_scale)
-    sh = round(float(secondary.get("height", 0)) / secondary_scale)
+
+    def dimensions(monitor: dict[str, object], mode: str) -> tuple[int, int]:
+        match = MODE_PATTERN.fullmatch(mode)
+        if match:
+            return int(match.group(1)), int(match.group(2))
+        return int(monitor.get("width", 0)), int(monitor.get("height", 0))
+
+    primary_width, primary_height = dimensions(primary, primary_mode)
+    secondary_width, secondary_height = dimensions(secondary, secondary_mode)
+    pw = round(primary_width / primary_scale)
+    ph = round(primary_height / primary_scale)
+    sw = round(secondary_width / secondary_scale)
+    sh = round(secondary_height / secondary_scale)
     secondary_name = str(secondary["name"])
     positions[secondary_name] = {
         "right": f"{pw}x0", "left": f"-{sw}x0",
@@ -79,6 +91,8 @@ def save_desired(value: dict[str, object]) -> None:
     subprocess.run([
         str(setup), "save-display", "--primary", str(value["primary"]),
         "--secondary", str(value["secondary"]),
+        "--primary-mode", str(value["primary_mode"]),
+        "--secondary-mode", str(value["secondary_mode"]),
         "--primary-position", str(value["primary_position"]),
         "--secondary-position", str(value["secondary_position"]),
         "--primary-scale", str(value["primary_scale"]),
@@ -119,12 +133,25 @@ def command_preview(args: argparse.Namespace) -> None:
         raise DisplayError("The secondary display is no longer connected")
     if args.secondary == args.primary:
         raise DisplayError("Primary and secondary displays must be different")
+
+    def validate_mode(monitor: dict[str, object], mode: str, label: str) -> None:
+        if mode == "preferred":
+            return
+        available = monitor.get("availableModes", [])
+        if not isinstance(available, list) or mode not in available:
+            raise DisplayError(f"The selected {label} display mode is no longer available")
+
     secondary = by_name.get(args.secondary) if args.secondary else None
+    validate_mode(by_name[args.primary], args.primary_mode, "primary")
+    if secondary is not None:
+        validate_mode(secondary, args.secondary_mode, "secondary")
     positions = position_layout(by_name[args.primary], secondary, args.primary_scale,
-                                args.secondary_scale, args.placement)
+                                args.secondary_scale, args.placement,
+                                args.primary_mode, args.secondary_mode)
     desired = {
         "token": secrets.token_urlsafe(12), "expires": int(time.time()) + 15,
         "primary": args.primary, "secondary": args.secondary,
+        "primary_mode": args.primary_mode, "secondary_mode": args.secondary_mode,
         "primary_scale": args.primary_scale, "secondary_scale": args.secondary_scale,
         "primary_position": positions[args.primary],
         "secondary_position": positions.get(args.secondary, "auto"),
@@ -187,6 +214,8 @@ def main() -> int:
     preview.add_argument("--primary", required=True)
     preview.add_argument("--secondary", default="")
     preview.add_argument("--placement", choices=("right", "left", "above", "below"), default="right")
+    preview.add_argument("--primary-mode", default="preferred")
+    preview.add_argument("--secondary-mode", default="preferred")
     preview.add_argument("--primary-scale", type=float, default=1.0)
     preview.add_argument("--secondary-scale", type=float, default=1.0)
     preview.add_argument("--dry-run", action="store_true")

@@ -276,9 +276,10 @@ function _cozy() {
 }
 compdef _cozy cozy
 
-# Keep the personalized Powerlevel10k layout generated before Cozy took over
-# ZDOTDIR. The supporting interaction plugins are loaded afterward so syntax
-# highlighting remains the final ZLE hook.
+# Load the suite-managed Powerlevel10k layout linked at ~/.p10k.zsh. Keeping the
+# conventional path means `p10k configure` updates the portable repository copy
+# through that link. The supporting interaction plugins are loaded afterward so
+# syntax highlighting remains the final ZLE hook.
 if [[ -r /usr/share/zsh-theme-powerlevel10k/powerlevel10k.zsh-theme ]]; then
   source /usr/share/zsh-theme-powerlevel10k/powerlevel10k.zsh-theme
   [[ ! -r "${HOME}/.p10k.zsh" ]] || source "${HOME}/.p10k.zsh"

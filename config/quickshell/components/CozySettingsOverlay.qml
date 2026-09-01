@@ -1129,6 +1129,7 @@ PanelWindow {
                             available: !root.setupController.displayBusy
                             onChosen: {
                                 root.setupController.primary = modelData.name;
+                                root.setupController.primaryMode = "preferred";
                                 if (root.setupController.secondary === modelData.name)
                                     root.setupController.secondary = "";
                             }
@@ -1159,7 +1160,10 @@ PanelWindow {
                             label: modelData.name
                             selected: root.setupController.secondary === modelData.name
                             available: !root.setupController.displayBusy
-                            onChosen: root.setupController.secondary = modelData.name
+                            onChosen: {
+                                root.setupController.secondary = modelData.name;
+                                root.setupController.secondaryMode = "preferred";
+                            }
                         }
                     }
                 }
@@ -1179,8 +1183,46 @@ PanelWindow {
                     }
                 }
 
-                Text { text: "Scale"; color: Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(10) }
-                Row {
+                Text { text: "Primary resolution"; color: Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(10) }
+                Flow {
+                    width: parent.width
+                    spacing: Theme.spaceSm
+                    Repeater {
+                        model: root.setupController.resolutionsFor(root.setupController.primary)
+                        ChoiceButton {
+                            required property string modelData
+                            label: modelData.replace("x", "×")
+                            selected: root.setupController.resolutionFor(root.setupController.primary,
+                                root.setupController.primaryMode) === modelData
+                            available: !root.setupController.displayBusy
+                            onChosen: root.setupController.primaryMode = root.setupController.chooseResolution(
+                                root.setupController.primary, root.setupController.primaryMode, modelData)
+                        }
+                    }
+                }
+
+                Text { text: "Primary refresh rate"; color: Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(10) }
+                Flow {
+                    width: parent.width
+                    spacing: Theme.spaceSm
+                    Repeater {
+                        model: root.setupController.refreshRatesFor(root.setupController.primary,
+                            root.setupController.resolutionFor(root.setupController.primary,
+                                root.setupController.primaryMode))
+                        ChoiceButton {
+                            required property var modelData
+                            label: Math.round(modelData.refresh * 100) / 100 + " Hz"
+                            selected: root.setupController.effectiveMode(root.setupController.primary,
+                                root.setupController.primaryMode) === modelData.mode
+                            available: !root.setupController.displayBusy
+                            onChosen: root.setupController.primaryMode = modelData.mode
+                        }
+                    }
+                }
+
+                Text { text: "Primary scale"; color: Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(10) }
+                Flow {
+                    width: parent.width
                     spacing: Theme.spaceSm
                     Repeater {
                         model: [1, 1.25, 1.5, 1.75, 2]
@@ -1189,10 +1231,63 @@ PanelWindow {
                             label: modelData + "×"
                             selected: root.setupController.primaryScale === modelData
                             available: !root.setupController.displayBusy
-                            onChosen: {
-                                root.setupController.primaryScale = modelData;
-                                root.setupController.secondaryScale = modelData;
-                            }
+                            onChosen: root.setupController.primaryScale = modelData
+                        }
+                    }
+                }
+
+                Text { visible: root.setupController.secondary.length > 0; text: "Secondary resolution"; color: Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(10) }
+                Flow {
+                    visible: root.setupController.secondary.length > 0
+                    width: parent.width
+                    spacing: Theme.spaceSm
+                    Repeater {
+                        model: root.setupController.resolutionsFor(root.setupController.secondary)
+                        ChoiceButton {
+                            required property string modelData
+                            label: modelData.replace("x", "×")
+                            selected: root.setupController.resolutionFor(root.setupController.secondary,
+                                root.setupController.secondaryMode) === modelData
+                            available: !root.setupController.displayBusy
+                            onChosen: root.setupController.secondaryMode = root.setupController.chooseResolution(
+                                root.setupController.secondary, root.setupController.secondaryMode, modelData)
+                        }
+                    }
+                }
+
+                Text { visible: root.setupController.secondary.length > 0; text: "Secondary refresh rate"; color: Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(10) }
+                Flow {
+                    visible: root.setupController.secondary.length > 0
+                    width: parent.width
+                    spacing: Theme.spaceSm
+                    Repeater {
+                        model: root.setupController.refreshRatesFor(root.setupController.secondary,
+                            root.setupController.resolutionFor(root.setupController.secondary,
+                                root.setupController.secondaryMode))
+                        ChoiceButton {
+                            required property var modelData
+                            label: Math.round(modelData.refresh * 100) / 100 + " Hz"
+                            selected: root.setupController.effectiveMode(root.setupController.secondary,
+                                root.setupController.secondaryMode) === modelData.mode
+                            available: !root.setupController.displayBusy
+                            onChosen: root.setupController.secondaryMode = modelData.mode
+                        }
+                    }
+                }
+
+                Text { visible: root.setupController.secondary.length > 0; text: "Secondary scale"; color: Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(10) }
+                Flow {
+                    visible: root.setupController.secondary.length > 0
+                    width: parent.width
+                    spacing: Theme.spaceSm
+                    Repeater {
+                        model: [1, 1.25, 1.5, 1.75, 2]
+                        ChoiceButton {
+                            required property real modelData
+                            label: modelData + "×"
+                            selected: root.setupController.secondaryScale === modelData
+                            available: !root.setupController.displayBusy
+                            onChosen: root.setupController.secondaryScale = modelData
                         }
                     }
                 }

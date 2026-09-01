@@ -17,12 +17,15 @@ Item {
     property string savedSecondaryValue: ""
     property var monitors: []
     property string placement: "right"
+    property string primaryMode: "preferred"
+    property string secondaryMode: "preferred"
     property real primaryScale: 1
     property real secondaryScale: 1
     property int primaryWorkspaceCount: 5
     property int singleWorkspaceCount: 5
     property bool workspaceSaving: false
     property bool displayBusy: false
+    property bool forceDisplayRead: false
     property string previewToken: ""
     property int previewRemaining: 0
     property var idle: ({
@@ -87,8 +90,87 @@ Item {
         root.error = "";
         displayProcess.exec([root.displayHelperPath, "preview", "--primary", root.primary,
             "--secondary", root.secondary, "--placement", root.placement,
+            "--primary-mode", root.primaryMode,
+            "--secondary-mode", root.secondaryMode,
             "--primary-scale", String(root.primaryScale),
             "--secondary-scale", String(root.secondaryScale)]);
+    }
+
+    function monitorFor(name) {
+        return root.monitors.find(function(item) { return item.name === name; });
+    }
+
+    function parsedMode(mode) {
+        const match = /^(\d+)x(\d+)@(\d+(?:\.\d+)?)(?:Hz)?$/.exec(String(mode || ""));
+        return match ? { "mode": String(mode), "width": Number(match[1]),
+            "height": Number(match[2]), "refresh": Number(match[3]) } : null;
+    }
+
+    function modesFor(name) {
+        const monitor = root.monitorFor(name);
+        if (!monitor || !Array.isArray(monitor.availableModes))
+            return [];
+        return monitor.availableModes.map(root.parsedMode).filter(function(item) { return item !== null; });
+    }
+
+    function effectiveMode(name, configured) {
+        const modes = root.modesFor(name);
+        if (configured !== "preferred" && modes.some(function(item) { return item.mode === configured; }))
+            return configured;
+        const monitor = root.monitorFor(name);
+        if (!monitor || modes.length === 0)
+            return configured;
+        let closest = modes[0];
+        let closestDistance = Number.MAX_VALUE;
+        modes.forEach(function(item) {
+            const distance = Math.abs(item.width - Number(monitor.width || 0))
+                + Math.abs(item.height - Number(monitor.height || 0))
+                + Math.abs(item.refresh - Number(monitor.refreshRate || 0));
+            if (distance < closestDistance) {
+                closest = item;
+                closestDistance = distance;
+            }
+        });
+        return closest.mode;
+    }
+
+    function resolutionsFor(name) {
+        const seen = {};
+        const values = [];
+        root.modesFor(name).forEach(function(item) {
+            const key = item.width + "x" + item.height;
+            if (!seen[key]) {
+                seen[key] = true;
+                values.push(key);
+            }
+        });
+        return values;
+    }
+
+    function resolutionFor(name, configured) {
+        const parsed = root.parsedMode(root.effectiveMode(name, configured));
+        return parsed ? parsed.width + "x" + parsed.height : "";
+    }
+
+    function refreshRatesFor(name, resolution) {
+        return root.modesFor(name).filter(function(item) {
+            return item.width + "x" + item.height === resolution;
+        });
+    }
+
+    function chooseResolution(name, configured, resolution) {
+        const current = root.parsedMode(root.effectiveMode(name, configured));
+        const choices = root.refreshRatesFor(name, resolution);
+        if (choices.length === 0)
+            return configured;
+        let best = choices[0];
+        choices.forEach(function(item) {
+            if (current && Math.abs(item.refresh - current.refresh) < Math.abs(best.refresh - current.refresh))
+                best = item;
+            else if (!current && item.refresh > best.refresh)
+                best = item;
+        });
+        return best.mode;
     }
 
     function keepDisplay() {
@@ -107,14 +189,19 @@ Item {
 
     function readStatus(value) {
         root.completed = value.completed !== false;
-        root.primary = value.primary || "";
-        root.secondary = value.secondary || "";
         root.savedPrimaryValue = value.primary || "";
         root.savedSecondaryValue = value.secondary || "";
         root.monitors = value.monitors || [];
         const display = value.display || {};
-        root.primaryScale = Number(display.primaryScale || 1);
-        root.secondaryScale = Number(display.secondaryScale || 1);
+        if (!root.loaded || root.forceDisplayRead) {
+            root.primary = value.primary || "";
+            root.secondary = value.secondary || "";
+            root.primaryMode = display.primaryMode || "preferred";
+            root.secondaryMode = display.secondaryMode || "preferred";
+            root.primaryScale = Number(display.primaryScale || 1);
+            root.secondaryScale = Number(display.secondaryScale || 1);
+            root.forceDisplayRead = false;
+        }
         const workspaces = value.workspaces || {};
         root.primaryWorkspaceCount = Number(workspaces.primaryCount || 5);
         root.singleWorkspaceCount = Number(workspaces.singleVisible || 5);
@@ -196,6 +283,7 @@ Item {
             root.displayBusy = false;
             if (exitCode !== 0 && root.error.length === 0)
                 root.error = "Could not apply that display preview.";
+            root.forceDisplayRead = true;
             root.refresh();
         }
     }

@@ -131,6 +131,8 @@ def command_status() -> None:
         "secondary": values.get("COZY_SECONDARY_MONITOR", ""),
         "monitors": monitors(),
         "display": {
+            "primaryMode": values.get("COZY_PRIMARY_MODE", "preferred"),
+            "secondaryMode": values.get("COZY_SECONDARY_MODE", "preferred"),
             "primaryScale": float(values.get("COZY_PRIMARY_SCALE", "1") or 1),
             "secondaryScale": float(values.get("COZY_SECONDARY_SCALE", "1") or 1),
             "primaryPosition": values.get("COZY_PRIMARY_POSITION", "0x0"),
@@ -171,16 +173,28 @@ def command_save(args: argparse.Namespace) -> None:
 
 
 def command_save_display(args: argparse.Namespace) -> None:
-    available = {str(item["name"]) for item in monitors()}
+    connected = monitors()
+    available = {str(item["name"]): item for item in connected}
     if available and args.primary not in available:
         raise SetupError("The selected primary monitor is no longer connected")
     if args.secondary and (args.secondary not in available or args.secondary == args.primary):
         raise SetupError("The selected secondary monitor is invalid")
+
+    def validate_mode(name: str, mode: str, label: str) -> None:
+        if not available or mode == "preferred":
+            return
+        modes = available[name].get("availableModes", [])
+        if not isinstance(modes, list) or mode not in modes:
+            raise SetupError(f"The selected {label} display mode is no longer available")
+
+    validate_mode(args.primary, args.primary_mode, "primary")
+    if args.secondary:
+        validate_mode(args.secondary, args.secondary_mode, "secondary")
     write_host({
         "COZY_PRIMARY_MONITOR": args.primary,
         "COZY_SECONDARY_MONITOR": args.secondary,
-        "COZY_PRIMARY_MODE": "preferred",
-        "COZY_SECONDARY_MODE": "preferred",
+        "COZY_PRIMARY_MODE": args.primary_mode,
+        "COZY_SECONDARY_MODE": args.secondary_mode,
         "COZY_PRIMARY_POSITION": args.primary_position,
         "COZY_SECONDARY_POSITION": args.secondary_position,
         "COZY_PRIMARY_SCALE": str(args.primary_scale),
@@ -227,6 +241,8 @@ def main() -> int:
     display = subparsers.add_parser("save-display")
     display.add_argument("--primary", required=True)
     display.add_argument("--secondary", default="")
+    display.add_argument("--primary-mode", default="preferred")
+    display.add_argument("--secondary-mode", default="preferred")
     display.add_argument("--primary-position", required=True)
     display.add_argument("--secondary-position", default="auto")
     display.add_argument("--primary-scale", type=float, required=True)

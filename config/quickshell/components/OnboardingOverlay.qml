@@ -122,7 +122,7 @@ PanelWindow {
                         Text {
                             anchors.fill: parent
                             anchors.margins: Theme.spaceMd
-                            text: "Nothing is changed until you press Finish. Existing configurations are preserved."
+                            text: "Display changes use a 15-second preview you explicitly keep. Everything else is saved when you press Finish."
                             color: Theme.textMuted
                             font.family: Theme.fontFamily
                             font.weight: Theme.bodyWeight
@@ -133,10 +133,19 @@ PanelWindow {
                     }
                 }
 
-                Column {
+                Flickable {
                     width: parent.width
+                    height: parent.height
                     visible: root.page === 1
-                    spacing: Theme.spaceXs
+                    contentHeight: displaySetupColumn.implicitHeight
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollIndicator.vertical: ScrollIndicator {}
+
+                    Column {
+                        id: displaySetupColumn
+                        width: parent.width
+                        spacing: Theme.spaceXs
 
                     Repeater {
                         model: root.controller.monitors
@@ -190,6 +199,7 @@ PanelWindow {
                                     TapHandler {
                                         onTapped: {
                                             root.controller.primary = modelData.name;
+                                            root.controller.primaryMode = "preferred";
                                             if (root.controller.secondary === modelData.name)
                                                 root.controller.secondary = "";
                                         }
@@ -203,7 +213,10 @@ PanelWindow {
                                     TapHandler {
                                         enabled: modelData.name !== root.controller.primary
                                             || root.controller.secondary === modelData.name
-                                        onTapped: root.controller.secondary = modelData.name === root.controller.secondary ? "" : modelData.name
+                                        onTapped: {
+                                            root.controller.secondary = modelData.name === root.controller.secondary ? "" : modelData.name;
+                                            root.controller.secondaryMode = "preferred";
+                                        }
                                     }
                                 }
                             }
@@ -218,6 +231,147 @@ PanelWindow {
                         font.weight: Theme.bodyWeight
                         font.pixelSize: Theme.fontSize(10)
                         wrapMode: Text.WordWrap
+                    }
+
+                    Column {
+                        visible: root.controller.secondary.length > 0
+                        width: parent.width
+                        spacing: Theme.spaceXs
+                        Text {
+                            text: "Secondary position"
+                            color: Theme.text
+                            font.family: Theme.fontFamily
+                            font.weight: Theme.strongWeight
+                            font.pixelSize: Theme.fontSize(10)
+                        }
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.spaceXs
+                            Repeater {
+                                model: ["left", "right", "above", "below"]
+                                ActionButton {
+                                    required property string modelData
+                                    label: modelData.charAt(0).toUpperCase() + modelData.slice(1)
+                                    selected: root.controller.placement === modelData
+                                    available: !root.controller.displayBusy
+                                    onChosen: root.controller.placement = modelData
+                                }
+                            }
+                        }
+                    }
+
+                    Repeater {
+                        model: [
+                            { "label": "Primary", "name": root.controller.primary },
+                            { "label": "Secondary", "name": root.controller.secondary }
+                        ]
+
+                        Column {
+                            required property var modelData
+                            readonly property string configuredMode: modelData.label === "Primary"
+                                ? root.controller.primaryMode : root.controller.secondaryMode
+                            visible: modelData.name.length > 0
+                            width: parent.width
+                            spacing: Theme.spaceXs
+
+                            Text {
+                                text: modelData.label + " · " + modelData.name
+                                color: Theme.text
+                                font.family: Theme.fontFamily
+                                font.weight: Theme.strongWeight
+                                font.pixelSize: Theme.fontSize(10)
+                            }
+                            Flow {
+                                width: parent.width
+                                spacing: Theme.spaceXs
+                                Repeater {
+                                    model: root.controller.resolutionsFor(modelData.name)
+                                    ActionButton {
+                                        required property string modelData
+                                        label: modelData.replace("x", "×")
+                                        selected: root.controller.resolutionFor(parent.parent.modelData.name,
+                                            parent.parent.configuredMode) === modelData
+                                        available: !root.controller.displayBusy
+                                        onChosen: {
+                                            const owner = parent.parent;
+                                            const mode = root.controller.chooseResolution(owner.modelData.name,
+                                                owner.configuredMode, modelData);
+                                            if (owner.modelData.label === "Primary")
+                                                root.controller.primaryMode = mode;
+                                            else
+                                                root.controller.secondaryMode = mode;
+                                        }
+                                    }
+                                }
+                            }
+                            Flow {
+                                width: parent.width
+                                spacing: Theme.spaceXs
+                                Repeater {
+                                    model: root.controller.refreshRatesFor(modelData.name,
+                                        root.controller.resolutionFor(modelData.name, configuredMode))
+                                    ActionButton {
+                                        required property var modelData
+                                        label: Math.round(modelData.refresh * 100) / 100 + " Hz"
+                                        selected: root.controller.effectiveMode(parent.parent.modelData.name,
+                                            parent.parent.configuredMode) === modelData.mode
+                                        available: !root.controller.displayBusy
+                                        onChosen: {
+                                            if (parent.parent.modelData.label === "Primary")
+                                                root.controller.primaryMode = modelData.mode;
+                                            else
+                                                root.controller.secondaryMode = modelData.mode;
+                                        }
+                                    }
+                                }
+                            }
+                            Flow {
+                                width: parent.width
+                                spacing: Theme.spaceXs
+                                Repeater {
+                                    model: [1, 1.25, 1.5, 1.75, 2]
+                                    ActionButton {
+                                        required property real modelData
+                                        label: modelData + "× scale"
+                                        selected: parent.parent.modelData.label === "Primary"
+                                            ? root.controller.primaryScale === modelData
+                                            : root.controller.secondaryScale === modelData
+                                        available: !root.controller.displayBusy
+                                        onChosen: {
+                                            if (parent.parent.modelData.label === "Primary")
+                                                root.controller.primaryScale = modelData;
+                                            else
+                                                root.controller.secondaryScale = modelData;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Flow {
+                        visible: root.controller.primary.length > 0
+                        width: parent.width
+                        spacing: Theme.spaceXs
+                        ActionButton {
+                            label: root.controller.displayBusy ? "Applying…" : "Preview display setup"
+                            available: !root.controller.displayBusy && root.controller.previewToken.length === 0
+                            onChosen: root.controller.previewDisplay()
+                        }
+                        ActionButton {
+                            visible: root.controller.previewToken.length > 0
+                            label: "Keep (" + root.controller.previewRemaining + "s)"
+                            selected: true
+                            available: !root.controller.displayBusy
+                            onChosen: root.controller.keepDisplay()
+                        }
+                        ActionButton {
+                            visible: root.controller.previewToken.length > 0
+                            label: "Revert"
+                            available: !root.controller.displayBusy
+                            onChosen: root.controller.revertDisplay()
+                        }
+                    }
                     }
                 }
 
