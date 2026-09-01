@@ -483,7 +483,10 @@ that pairing only. The panel can confirm a displayed passkey, accept a PIN or
 numeric passkey, show a code that must be typed on the other device, authorize
 a requested service, or cancel the exchange. Authentication rejection,
 timeouts, missing devices, blocked devices, and adapter-off states remain
-visible with a recovery suggestion.
+visible with a recovery suggestion. Nearby devices keep a stable order while
+the page is open. Pairing has a visible 30-second deadline, and Cozy reports
+success only after the resulting connection remains active for a short
+verification period; a brief connect-then-disconnect is reported as a failure.
 
 The collapsed paired-device section is separate from ordinary connect and
 disconnect actions. Select **remove** twice within four seconds to forget a

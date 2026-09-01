@@ -47,6 +47,13 @@ class AccessibilityPolishTests(unittest.TestCase):
                 source = self.source(name)
                 self.assertIn('sequence: "Escape"', source)
 
+    def test_quick_theme_selector_scrolls_with_pointer_and_touchpad(self) -> None:
+        quick_settings = self.source("QuickSettingsPopover.qml")
+        self.assertIn("id: themeFlickable", quick_settings)
+        self.assertIn("contentHeight: themeOptions.implicitHeight", quick_settings)
+        self.assertIn("ScrollBar.vertical: ScrollBar", quick_settings)
+        self.assertIn("themeFlickable.contentY = Math.max", quick_settings)
+
     def test_settings_enters_with_search_focus_and_explains_disabled_controls(self) -> None:
         settings = self.source("CozySettingsOverlay.qml")
         self.assertIn("settingsSearch.forceActiveFocus", settings)

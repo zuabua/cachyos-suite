@@ -28,6 +28,17 @@ class HardwareDisappearancePolishTests(unittest.TestCase):
         self.assertIn("function reconcileBluetoothOperation()", quick_settings)
         self.assertIn("function cancelVanishedBluetoothOperation(reason)", quick_settings)
         self.assertIn("Bluetooth turned off before the operation completed", quick_settings)
+        self.assertIn("property var bluetoothDeviceOrder", quick_settings)
+        self.assertIn("function rememberBluetoothDeviceOrder()", quick_settings)
+        self.assertIn("const order = root.bluetoothDeviceOrder", quick_settings)
+        self.assertIn("function beginBluetoothPostPairConnection(address, name)", quick_settings)
+        self.assertIn("id: bluetoothConnectionVerifyTimer", quick_settings)
+        self.assertIn("connected only briefly, then disconnected", quick_settings)
+        self.assertIn("id: bluetoothPairTimeoutTimer", quick_settings)
+        self.assertIn("Pairing timed out", quick_settings)
+        self.assertIn("function verifyBluetoothPairState()", quick_settings)
+        self.assertIn("id: bluetoothPairStateVerifyTimer", quick_settings)
+        self.assertIn("did not remain paired", quick_settings)
 
     def test_storage_reconciles_expected_and_unexpected_removal(self) -> None:
         storage = self.source("StorageController.qml")

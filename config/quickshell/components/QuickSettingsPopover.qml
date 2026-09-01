@@ -49,6 +49,10 @@ PopupWindow {
     property string bluetoothPairOutput: ""
     property bool bluetoothPairDismissed: false
     property string bluetoothPairName: ""
+    property int bluetoothPairRemaining: 0
+    property int bluetoothPairStateChecks: 0
+    property var bluetoothDeviceOrder: []
+    property bool bluetoothConnectionWasObserved: false
     property string sessionAction: ""
     property string sessionError: ""
     property var storagePasswordVolume: null
@@ -63,7 +67,10 @@ PopupWindow {
         return device.paired;
     })
 
-    onBluetoothDevicesChanged: Qt.callLater(root.reconcileBluetoothOperation)
+    onBluetoothDevicesChanged: {
+        root.rememberBluetoothDeviceOrder();
+        Qt.callLater(root.reconcileBluetoothOperation);
+    }
     onBluetoothAdapterChanged: {
         if (root.bluetoothAdapter === null && root.pendingBluetoothAction.length > 0)
             root.cancelVanishedBluetoothOperation("The Bluetooth adapter disconnected during the operation.");
@@ -228,20 +235,65 @@ PopupWindow {
         if (root.bluetoothAdapter === null)
             return [];
         const devices = root.bluetoothAdapter.devices.values.slice();
+        const order = root.bluetoothDeviceOrder;
         devices.sort(function(left, right) {
-            if (left.connected !== right.connected)
-                return left.connected ? -1 : 1;
-            if (left.paired !== right.paired)
-                return left.paired ? -1 : 1;
-            return left.name.localeCompare(right.name);
+            const leftKey = root.bluetoothDeviceKey(left);
+            const rightKey = root.bluetoothDeviceKey(right);
+            const leftIndex = order.indexOf(leftKey);
+            const rightIndex = order.indexOf(rightKey);
+            if (leftIndex >= 0 && rightIndex >= 0)
+                return leftIndex - rightIndex;
+            if (leftIndex >= 0)
+                return -1;
+            if (rightIndex >= 0)
+                return 1;
+            return root.bluetoothDeviceName(left).localeCompare(root.bluetoothDeviceName(right));
         });
         return devices;
+    }
+
+    function bluetoothDeviceKey(device) {
+        return String(device.address || root.bluetoothDeviceName(device));
+    }
+
+    function bluetoothDeviceName(device) {
+        return device.name.length > 0 ? device.name
+            : device.deviceName.length > 0 ? device.deviceName : String(device.address || "device");
+    }
+
+    function rememberBluetoothDeviceOrder() {
+        if (root.bluetoothAdapter === null)
+            return;
+        const additions = root.bluetoothAdapter.devices.values.slice().filter(function(device) {
+            return !root.bluetoothDeviceOrder.includes(root.bluetoothDeviceKey(device));
+        });
+        if (additions.length === 0)
+            return;
+        additions.sort(function(left, right) {
+            return root.bluetoothDeviceName(left).localeCompare(root.bluetoothDeviceName(right));
+        });
+        root.bluetoothDeviceOrder = root.bluetoothDeviceOrder.concat(additions.map(function(device) {
+            return root.bluetoothDeviceKey(device);
+        }));
+    }
+
+    function bluetoothDeviceByAddress(address) {
+        if (root.bluetoothAdapter === null)
+            return null;
+        const devices = root.bluetoothAdapter.devices.values;
+        for (let index = 0; index < devices.length; ++index) {
+            if (String(devices[index].address || "") === address)
+                return devices[index];
+        }
+        return null;
     }
 
     function openBluetoothPage() {
         root.page = "bluetooth";
         root.bluetoothError = "";
         root.bluetoothMessage = "";
+        root.bluetoothDeviceOrder = [];
+        root.rememberBluetoothDeviceOrder();
         if (root.bluetoothAdapter !== null && root.bluetoothAdapter.enabled)
             root.bluetoothAdapter.discovering = true;
     }
@@ -250,6 +302,9 @@ PopupWindow {
         if (root.bluetoothAdapter !== null)
             root.bluetoothAdapter.discovering = false;
         bluetoothOperationTimer.stop();
+        bluetoothConnectionVerifyTimer.stop();
+        bluetoothPairTimeoutTimer.stop();
+        bluetoothPairStateVerifyTimer.stop();
         bluetoothForgetConfirmationTimer.stop();
         if (bluetoothPairProcess.running) {
             root.bluetoothPairDismissed = true;
@@ -262,6 +317,9 @@ PopupWindow {
         root.pendingBluetoothForgetAddress = "";
         root.bluetoothPromptType = "";
         root.bluetoothPromptValue = "";
+        root.bluetoothPairRemaining = 0;
+        root.bluetoothPairStateChecks = 0;
+        root.bluetoothConnectionWasObserved = false;
         root.bluetoothError = "";
         root.bluetoothMessage = "";
         root.page = "main";
@@ -293,6 +351,8 @@ PopupWindow {
             root.bluetoothPairName = device.name.length > 0
                 ? device.name : device.deviceName.length > 0 ? device.deviceName : device.address;
             root.bluetoothPairDismissed = false;
+            root.bluetoothConnectionWasObserved = false;
+            root.bluetoothPairRemaining = 30;
             root.bluetoothPairOutput = "";
             root.bluetoothPromptType = "";
             root.bluetoothPromptValue = "";
@@ -301,8 +361,10 @@ PopupWindow {
                 "bluetoothctl", "--agent", "KeyboardDisplay", "--timeout", "45",
                 "pair", device.address
             ]);
+            bluetoothPairTimeoutTimer.start();
             return;
         }
+        root.bluetoothConnectionWasObserved = false;
         bluetoothOperationTimer.restart();
     }
 
@@ -404,15 +466,27 @@ PopupWindow {
     }
 
     function bluetoothOperationProgressed(device) {
-        if (device !== root.pendingBluetoothDevice)
+        if (String(device.address || "") !== root.pendingBluetoothAddress)
             return;
-        const succeeded = root.pendingBluetoothAction === "pair" && device.paired
-            || root.pendingBluetoothAction === "connect" && device.connected
-            || root.pendingBluetoothAction === "disconnect" && !device.connected
+        root.pendingBluetoothDevice = device;
+        const action = root.pendingBluetoothAction;
+        if (action === "pair")
+            return;
+        if (action === "connect" || action === "pair-connect") {
+            if (device.connected) {
+                root.bluetoothConnectionWasObserved = true;
+                bluetoothOperationTimer.stop();
+                bluetoothConnectionVerifyTimer.restart();
+            } else if (root.bluetoothConnectionWasObserved) {
+                root.failBluetoothConnection("“" + root.pendingBluetoothName
+                    + "” connected only briefly, then disconnected. Keep the headset in pairing mode, make sure it is not connected to another device, and retry.");
+            }
+            return;
+        }
+        const succeeded = action === "disconnect" && !device.connected
             || root.pendingBluetoothAction === "forget" && !device.paired;
         if (succeeded) {
             bluetoothOperationTimer.stop();
-            const action = root.pendingBluetoothAction;
             const name = device.name.length > 0 ? device.name : device.deviceName;
             root.pendingBluetoothDevice = null;
             root.pendingBluetoothAction = "";
@@ -421,6 +495,82 @@ PopupWindow {
             if (action === "forget")
                 root.bluetoothMessage = "Removed “" + (name || "paired device") + "”.";
         }
+    }
+
+    function failBluetoothConnection(message) {
+        bluetoothOperationTimer.stop();
+        bluetoothConnectionVerifyTimer.stop();
+        root.pendingBluetoothDevice = null;
+        root.pendingBluetoothAction = "";
+        root.pendingBluetoothAddress = "";
+        root.pendingBluetoothName = "";
+        root.bluetoothConnectionWasObserved = false;
+        root.bluetoothMessage = "";
+        root.bluetoothError = message;
+    }
+
+    function beginBluetoothPostPairConnection(address, name) {
+        const device = root.bluetoothDeviceByAddress(address);
+        if (device === null) {
+            root.failBluetoothConnection("Paired with “" + name
+                + "”, but it disappeared before Cozy could verify the connection.");
+            return;
+        }
+        root.pendingBluetoothDevice = device;
+        root.pendingBluetoothAddress = address;
+        root.pendingBluetoothName = name;
+        root.pendingBluetoothAction = "pair-connect";
+        root.bluetoothConnectionWasObserved = false;
+        root.bluetoothMessage = "Paired with “" + name + "”. Verifying the connection…";
+        bluetoothOperationTimer.restart();
+        if (device.connected)
+            root.bluetoothOperationProgressed(device);
+        else
+            device.connect();
+    }
+
+    function verifyBluetoothPairState() {
+        const device = root.bluetoothDeviceByAddress(root.pendingBluetoothAddress);
+        if (device !== null && device.paired) {
+            bluetoothPairStateVerifyTimer.stop();
+            root.bluetoothPairStateChecks = 0;
+            root.beginBluetoothPostPairConnection(root.pendingBluetoothAddress,
+                root.pendingBluetoothName);
+            return;
+        }
+        root.bluetoothPairStateChecks -= 1;
+        if (root.bluetoothPairStateChecks > 0)
+            return;
+        bluetoothPairStateVerifyTimer.stop();
+        const name = root.pendingBluetoothName || "the device";
+        root.pendingBluetoothDevice = null;
+        root.pendingBluetoothAction = "";
+        root.pendingBluetoothAddress = "";
+        root.pendingBluetoothName = "";
+        root.bluetoothMessage = "";
+        root.bluetoothError = "BlueZ finished the pairing command, but “" + name
+            + "” did not remain paired. Put it back in pairing mode and try again.";
+    }
+
+    function finishBluetoothConnectionVerification() {
+        const device = root.bluetoothDeviceByAddress(root.pendingBluetoothAddress);
+        if (device === null || !device.connected) {
+            root.failBluetoothConnection("“" + root.pendingBluetoothName
+                + "” did not stay connected. Keep the headset awake and retry.");
+            return;
+        }
+        const action = root.pendingBluetoothAction;
+        const name = root.pendingBluetoothName || root.bluetoothDeviceName(device);
+        bluetoothOperationTimer.stop();
+        root.pendingBluetoothDevice = null;
+        root.pendingBluetoothAction = "";
+        root.pendingBluetoothAddress = "";
+        root.pendingBluetoothName = "";
+        root.bluetoothConnectionWasObserved = false;
+        root.bluetoothError = "";
+        root.bluetoothMessage = action === "pair-connect"
+            ? "Paired and connected to “" + name + "”."
+            : "Connected to “" + name + "”.";
     }
 
     function bluetoothDevicePresent(address) {
@@ -433,6 +583,9 @@ PopupWindow {
 
     function cancelVanishedBluetoothOperation(reason) {
         bluetoothOperationTimer.stop();
+        bluetoothConnectionVerifyTimer.stop();
+        bluetoothPairTimeoutTimer.stop();
+        bluetoothPairStateVerifyTimer.stop();
         bluetoothForgetConfirmationTimer.stop();
         if (bluetoothPairProcess.running) {
             root.bluetoothPairDismissed = true;
@@ -444,6 +597,9 @@ PopupWindow {
         root.pendingBluetoothName = "";
         root.bluetoothPromptType = "";
         root.bluetoothPromptValue = "";
+        root.bluetoothPairRemaining = 0;
+        root.bluetoothPairStateChecks = 0;
+        root.bluetoothConnectionWasObserved = false;
         bluetoothPinInput.text = "";
         root.bluetoothMessage = "";
         root.bluetoothError = reason;
@@ -469,6 +625,7 @@ PopupWindow {
         root.cancelVanishedBluetoothOperation("“" + name
             + "” disappeared before Cozy could finish "
             + (action === "pair" ? "pairing." : action === "connect"
+                || action === "pair-connect"
                 ? "connecting." : "disconnecting."));
     }
 
@@ -690,24 +847,28 @@ PopupWindow {
                 bluetoothPairStdout.text + "\n" + text)
         }
         onExited: function(exitCode) {
+            bluetoothPairTimeoutTimer.stop();
+            root.bluetoothPairRemaining = 0;
             const output = bluetoothPairStdout.text + "\n" + bluetoothPairStderr.text;
             const cleanOutput = root.cleanBluetoothOutput(output);
-            const explicitFailure = /not available|Failed to pair|Authentication(?:Canceled|Rejected|Failed|Timeout)|org\.bluez\.Error/i.test(cleanOutput);
-            const succeeded = !explicitFailure && (root.pendingBluetoothDevice !== null
+            const explicitFailure = /not available|Failed to pair|Authentication(?:Canceled|Rejected|Failed|Timeout)/i.test(cleanOutput);
+            const reportedSuccess = !explicitFailure && (root.pendingBluetoothDevice !== null
                 && root.pendingBluetoothDevice.paired
                 || /Pairing successful|Paired:\s*yes/i.test(cleanOutput));
             root.bluetoothPromptType = "";
             root.bluetoothPromptValue = "";
             bluetoothPinInput.text = "";
-            if (exitCode === 0 && succeeded) {
-                root.bluetoothMessage = "Paired with “" + root.bluetoothPairName + "”.";
+            if (!root.bluetoothPairDismissed && reportedSuccess) {
+                root.bluetoothPairStateChecks = 8;
+                root.bluetoothMessage = "Pairing command completed. Verifying BlueZ state…";
+                bluetoothPairStateVerifyTimer.start();
             } else if (!root.bluetoothPairDismissed) {
                 root.bluetoothError = root.friendlyBluetoothPairError(output);
+                root.pendingBluetoothDevice = null;
+                root.pendingBluetoothAction = "";
+                root.pendingBluetoothAddress = "";
+                root.pendingBluetoothName = "";
             }
-            root.pendingBluetoothDevice = null;
-            root.pendingBluetoothAction = "";
-            root.pendingBluetoothAddress = "";
-            root.pendingBluetoothName = "";
             root.bluetoothPairName = "";
         }
     }
@@ -747,7 +908,8 @@ PopupWindow {
                     ? device.name : "the device";
             root.pendingBluetoothAddress = "";
             root.pendingBluetoothName = "";
-            if (action === "connect")
+            root.bluetoothConnectionWasObserved = false;
+            if (action === "connect" || action === "pair-connect")
                 root.bluetoothError = "Could not connect to “" + name + "”. Make sure it is awake, nearby, and not connected elsewhere.";
             else if (action === "disconnect")
                 root.bluetoothError = "“" + name + "” did not acknowledge the disconnect request.";
@@ -755,6 +917,44 @@ PopupWindow {
                 root.bluetoothError = "BlueZ could not remove “" + name + "”. Try turning Bluetooth off and on, then retry.";
             else
                 root.bluetoothError = "The Bluetooth operation timed out. Put the device in pairing mode and try again.";
+        }
+    }
+
+    Timer {
+        id: bluetoothConnectionVerifyTimer
+        interval: 2500
+        onTriggered: root.finishBluetoothConnectionVerification()
+    }
+
+    Timer {
+        id: bluetoothPairStateVerifyTimer
+        interval: 250
+        repeat: true
+        onTriggered: root.verifyBluetoothPairState()
+    }
+
+    Timer {
+        id: bluetoothPairTimeoutTimer
+        interval: 1000
+        repeat: true
+        onTriggered: {
+            root.bluetoothPairRemaining = Math.max(0, root.bluetoothPairRemaining - 1);
+            if (root.bluetoothPairRemaining > 0)
+                return;
+            bluetoothPairTimeoutTimer.stop();
+            if (bluetoothPairProcess.running) {
+                root.bluetoothPairDismissed = true;
+                bluetoothPairProcess.signal(2);
+            }
+            root.pendingBluetoothDevice = null;
+            root.pendingBluetoothAction = "";
+            root.pendingBluetoothAddress = "";
+            root.pendingBluetoothName = "";
+            root.bluetoothPairStateChecks = 0;
+            root.bluetoothPromptType = "";
+            root.bluetoothPromptValue = "";
+            root.bluetoothMessage = "";
+            root.bluetoothError = "Pairing timed out. Put the device back in pairing mode and try again.";
         }
     }
 
@@ -1747,6 +1947,26 @@ PopupWindow {
                 }
             }
 
+            Flickable {
+                id: themeFlickable
+                width: parent.width
+                height: parent.height - 34 - Theme.spaceSm
+                contentWidth: width
+                contentHeight: themeOptions.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                flickableDirection: Flickable.VerticalFlick
+
+                ScrollBar.vertical: ScrollBar {
+                    policy: ScrollBar.AsNeeded
+                    width: 5
+                }
+
+                Column {
+                    id: themeOptions
+                    width: themeFlickable.width - 10
+                    spacing: Theme.spaceSm
+
             Rectangle {
                 width: parent.width
                 height: 54
@@ -1851,7 +2071,7 @@ PopupWindow {
 
                     ThemeRow {
                         required property var modelData
-                        width: themePage.width
+                        width: parent.width
                         themeData: modelData
                         selected: root.themeController.mode === "manual"
                             && root.themeController.selectedTheme === modelData.id
@@ -1865,6 +2085,21 @@ PopupWindow {
                 width: parent.width
                 text: root.themeController.error
                 tone: "error"
+            }
+                }
+
+                WheelHandler {
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onWheel: function(event) {
+                        const delta = event.pixelDelta.y !== 0
+                            ? event.pixelDelta.y : event.angleDelta.y / 2;
+                        const maximumY = Math.max(0, themeFlickable.contentHeight
+                            - themeFlickable.height);
+                        themeFlickable.contentY = Math.max(0,
+                            Math.min(themeFlickable.contentY - delta, maximumY));
+                        event.accepted = true;
+                    }
+                }
             }
         }
 
@@ -2319,7 +2554,8 @@ PopupWindow {
                                 : root.bluetoothPromptType === "pin" ? "Enter the device PIN"
                                 : root.bluetoothPromptType === "passkey" ? "Enter the device passkey"
                                 : root.bluetoothPromptType === "display" ? "Type this code on the device"
-                                : "Pairing with " + root.bluetoothPairName + "…"
+                                : "Pairing with " + root.bluetoothPairName + "… · "
+                                    + root.bluetoothPairRemaining + "s"
                             color: Theme.text
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSize(10)
