@@ -275,8 +275,13 @@ link_path "${PROJECT_ROOT}/hosts/local.env" "${CONFIG_ROOT}/cozy/host.env"
 if [[ "${DRY_RUN}" == false ]] \
     && command -v hypridle >/dev/null \
     && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
-  "${LOCAL_BIN}/cozy-idle" start >/dev/null 2>&1 || \
-    log 'Hypridle is installed but could not be started; it will retry next login.'
+  log 'Requesting Hypridle startup for the current session.'
+  if timeout --signal=TERM --kill-after=2s 8s \
+      "${LOCAL_BIN}/cozy-idle" start >/dev/null 2>&1; then
+    log 'Hypridle startup requested.'
+  else
+    log 'Hypridle startup did not finish promptly; it will retry next login.'
+  fi
 fi
 
 log 'Bootstrap complete.'
