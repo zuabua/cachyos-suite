@@ -7,6 +7,8 @@ Rectangle {
     required property var device
     property bool confirming: false
     property bool busy: false
+    property bool connectionBusy: false
+    signal connectionRequested()
     signal forgetRequested()
 
     readonly property string displayName: device.name.length > 0
@@ -41,7 +43,7 @@ Rectangle {
     Column {
         anchors.left: parent.left
         anchors.leftMargin: 52
-        anchors.right: actionLabel.left
+        anchors.right: actions.left
         anchors.rightMargin: Theme.spaceSm
         anchors.verticalCenter: parent.verticalCenter
         spacing: 1
@@ -70,21 +72,56 @@ Rectangle {
         }
     }
 
-    Text {
-        id: actionLabel
+    Row {
+        id: actions
         anchors.right: parent.right
-        anchors.rightMargin: Theme.spaceMd
+        anchors.rightMargin: Theme.spaceSm
         anchors.verticalCenter: parent.verticalCenter
-        text: root.busy ? "removing…" : root.confirming ? "confirm" : "remove"
-        color: root.confirming ? Theme.danger : Theme.textMuted
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.fontSize(9)
-        font.weight: root.confirming ? Theme.strongWeight : Theme.bodyWeight
+        spacing: 2
+
+        Rectangle {
+            width: root.device.connected ? 62 : 50
+            height: 26
+            radius: Theme.styledRadius(8, Theme.radiusSmall)
+            color: connectHover.hovered ? Theme.surfaceHover : "transparent"
+
+            Text {
+                anchors.centerIn: parent
+                text: root.connectionBusy ? "…"
+                    : root.device.connected ? "disconnect" : "connect"
+                color: root.device.connected ? Theme.danger : Theme.accent
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSize(9)
+                font.weight: Theme.strongWeight
+            }
+            HoverHandler { id: connectHover }
+            TapHandler {
+                enabled: !root.connectionBusy && !root.busy
+                onTapped: root.connectionRequested()
+            }
+        }
+
+        Rectangle {
+            width: root.confirming || root.busy ? 56 : 46
+            height: 26
+            radius: Theme.styledRadius(8, Theme.radiusSmall)
+            color: removeHover.hovered || root.confirming ? Theme.surfaceHover : "transparent"
+
+            Text {
+                anchors.centerIn: parent
+                text: root.busy ? "removing…" : root.confirming ? "confirm" : "remove"
+                color: root.confirming ? Theme.danger : Theme.textMuted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSize(9)
+                font.weight: root.confirming ? Theme.strongWeight : Theme.bodyWeight
+            }
+            HoverHandler { id: removeHover }
+            TapHandler {
+                enabled: !root.busy && !root.connectionBusy
+                onTapped: root.forgetRequested()
+            }
+        }
     }
 
     HoverHandler { id: hover }
-    TapHandler {
-        enabled: !root.busy
-        onTapped: root.forgetRequested()
-    }
 }

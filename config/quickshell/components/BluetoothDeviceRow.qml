@@ -6,13 +6,14 @@ Rectangle {
     id: root
 
     required property var device
+    property string operationLabel: ""
     signal activated()
     signal operationProgressed()
 
     readonly property string displayName: device.name.length > 0
         ? device.name
         : device.deviceName.length > 0 ? device.deviceName : device.address
-    readonly property bool busy: device.pairing
+    readonly property bool busy: operationLabel.length > 0 || device.pairing
         || device.state === BluetoothDeviceState.Connecting
         || device.state === BluetoothDeviceState.Disconnecting
 
@@ -20,7 +21,7 @@ Rectangle {
     height: 48
     radius: Theme.styledRadius(14, Theme.radiusMedium)
     color: hover.hovered ? Theme.surfaceHover : "transparent"
-    border.width: device.connected ? 1 : 0
+    border.width: device.connected && operationLabel.length === 0 ? 1 : 0
     border.color: Theme.accentBorder
 
     Rectangle {
@@ -31,12 +32,14 @@ Rectangle {
         width: 32
         height: 32
         radius: Theme.styledRadius(11, Theme.radiusSmall)
-        color: root.device.connected ? Theme.accentSoft : Theme.surface
+        color: root.device.connected && root.operationLabel.length === 0
+            ? Theme.accentSoft : Theme.surface
 
         Text {
             anchors.centerIn: parent
             text: "Bt"
-            color: root.device.connected ? Theme.accent : Theme.sage
+            color: root.device.connected && root.operationLabel.length === 0
+                ? Theme.accent : Theme.sage
             font.family: Theme.monoFamily
             font.pixelSize: Theme.fontSize(10)
             font.weight: Theme.strongWeight
@@ -65,6 +68,8 @@ Rectangle {
             width: parent.width
             elide: Text.ElideRight
             text: {
+                if (root.operationLabel.length > 0)
+                    return root.operationLabel;
                 if (root.device.pairing)
                     return "Pairing…";
                 if (root.device.state === BluetoothDeviceState.Connecting)
@@ -76,7 +81,8 @@ Rectangle {
                     status += " · " + Math.round(root.device.battery * 100) + "%";
                 return status;
             }
-            color: root.device.connected ? Theme.accent : Theme.textMuted
+            color: root.device.connected && root.operationLabel.length === 0
+                ? Theme.accent : Theme.textMuted
             font.family: Theme.fontFamily
             font.weight: Theme.bodyWeight
             font.pixelSize: Theme.fontSize(10)
@@ -89,7 +95,8 @@ Rectangle {
         anchors.rightMargin: Theme.spaceMd
         anchors.verticalCenter: parent.verticalCenter
         text: root.busy ? "…" : root.device.connected ? "×" : root.device.paired ? "›" : "+"
-        color: root.device.connected ? Theme.danger : Theme.textMuted
+        color: root.device.connected && root.operationLabel.length === 0
+            ? Theme.danger : Theme.textMuted
         font.family: Theme.monoFamily
         font.weight: Theme.bodyWeight
         font.pixelSize: Theme.fontSize(14)

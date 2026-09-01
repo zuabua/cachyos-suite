@@ -74,6 +74,11 @@ PopupWindow {
     onBluetoothAdapterChanged: {
         if (root.bluetoothAdapter === null && root.pendingBluetoothAction.length > 0)
             root.cancelVanishedBluetoothOperation("The Bluetooth adapter disconnected during the operation.");
+        else if (root.bluetoothAdapter !== null && root.page === "bluetooth"
+                && root.bluetoothAdapter.enabled) {
+            root.bluetoothAdapter.pairable = true;
+            root.bluetoothAdapter.discovering = true;
+        }
     }
 
     function findWifiDevice() {
@@ -288,19 +293,36 @@ PopupWindow {
         return null;
     }
 
+    function bluetoothOperationLabel(device) {
+        if (String(device.address || "") !== root.pendingBluetoothAddress)
+            return "";
+        if (root.pendingBluetoothAction === "pair")
+            return "Pairing…";
+        if (root.pendingBluetoothAction === "pair-connect"
+                || root.pendingBluetoothAction === "connect")
+            return device.connected ? "Verifying connection…" : "Connecting…";
+        if (root.pendingBluetoothAction === "disconnect")
+            return "Disconnecting…";
+        return "";
+    }
+
     function openBluetoothPage() {
         root.page = "bluetooth";
         root.bluetoothError = "";
         root.bluetoothMessage = "";
         root.bluetoothDeviceOrder = [];
         root.rememberBluetoothDeviceOrder();
-        if (root.bluetoothAdapter !== null && root.bluetoothAdapter.enabled)
+        if (root.bluetoothAdapter !== null && root.bluetoothAdapter.enabled) {
+            root.bluetoothAdapter.pairable = true;
             root.bluetoothAdapter.discovering = true;
+        }
     }
 
     function closeBluetoothPage() {
-        if (root.bluetoothAdapter !== null)
+        if (root.bluetoothAdapter !== null) {
             root.bluetoothAdapter.discovering = false;
+            root.bluetoothAdapter.pairable = false;
+        }
         bluetoothOperationTimer.stop();
         bluetoothConnectionVerifyTimer.stop();
         bluetoothPairTimeoutTimer.stop();
@@ -345,9 +367,13 @@ PopupWindow {
             device.disconnect();
         } else if (device.paired) {
             root.pendingBluetoothAction = "connect";
-            device.connect();
+            root.trustAndConnectBluetoothDevice(root.pendingBluetoothAddress);
         } else {
             root.pendingBluetoothAction = "pair";
+            // BlueZ controllers commonly default to Pairable=no. Discovery can
+            // still find a headset in that state, but authentication will time
+            // out without ever creating a persistent bond.
+            root.bluetoothAdapter.pairable = true;
             root.bluetoothPairName = device.name.length > 0
                 ? device.name : device.deviceName.length > 0 ? device.deviceName : device.address;
             root.bluetoothPairDismissed = false;
@@ -366,6 +392,25 @@ PopupWindow {
         }
         root.bluetoothConnectionWasObserved = false;
         bluetoothOperationTimer.restart();
+    }
+
+    function trustAndConnectBluetoothDevice(address) {
+        const device = root.bluetoothDeviceByAddress(address);
+        if (device === null) {
+            root.failBluetoothConnection("The paired Bluetooth device disappeared before Cozy could connect to it.");
+            return;
+        }
+        // A bond alone is insufficient once the temporary bluetoothctl agent
+        // exits: BlueZ rejects A2DP profile authorization for untrusted devices.
+        device.trusted = true;
+        Qt.callLater(function() {
+            const currentDevice = root.bluetoothDeviceByAddress(address);
+            if (currentDevice === null) {
+                root.failBluetoothConnection("The paired Bluetooth device disappeared before Cozy could connect to it.");
+                return;
+            }
+            currentDevice.connect();
+        });
     }
 
     function requestBluetoothForget(device) {
@@ -526,7 +571,7 @@ PopupWindow {
         if (device.connected)
             root.bluetoothOperationProgressed(device);
         else
-            device.connect();
+            root.trustAndConnectBluetoothDevice(address);
     }
 
     function verifyBluetoothPairState() {
@@ -880,6 +925,11 @@ PopupWindow {
                     && root.pendingBluetoothAction.length > 0)
                 root.cancelVanishedBluetoothOperation(
                     "Bluetooth turned off before the operation completed. Turn it on and retry.");
+            else if (root.bluetoothAdapter !== null && root.bluetoothAdapter.enabled
+                    && root.page === "bluetooth") {
+                root.bluetoothAdapter.pairable = true;
+                root.bluetoothAdapter.discovering = true;
+            }
         }
     }
 
@@ -2711,6 +2761,12 @@ PopupWindow {
                                     === String(modelData.address || "")
                                 busy: root.pendingBluetoothAction === "forget"
                                     && root.pendingBluetoothDevice === modelData
+                                connectionBusy: (root.pendingBluetoothAction === "connect"
+                                        || root.pendingBluetoothAction === "pair-connect"
+                                        || root.pendingBluetoothAction === "disconnect")
+                                    && root.pendingBluetoothAddress
+                                        === String(modelData.address || "")
+                                onConnectionRequested: root.activateBluetoothDevice(modelData)
                                 onForgetRequested: root.requestBluetoothForget(modelData)
                             }
                         }
@@ -2722,6 +2778,7 @@ PopupWindow {
                         BluetoothDeviceRow {
                             required property var modelData
                             device: modelData
+                            operationLabel: root.bluetoothOperationLabel(modelData)
                             onActivated: root.activateBluetoothDevice(modelData)
                             onOperationProgressed: root.bluetoothOperationProgressed(modelData)
                         }
