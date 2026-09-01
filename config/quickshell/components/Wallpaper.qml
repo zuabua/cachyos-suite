@@ -53,34 +53,39 @@ PanelWindow {
         Behavior on opacity { NumberAnimation { duration: Theme.animationNormal } }
     }
 
-    // Low-contrast pools of color make glass and blur readable without turning
-    // the development backdrop into the final wallpaper design.
-    Rectangle {
-        width: Math.max(420, parent.width * 0.42)
-        height: width
-        radius: width / 2
-        x: -width * 0.22
-        y: parent.height * 0.42
-        color: "#214f362d"
-        rotation: -12
-    }
+    // These pools belong only to the built-in backdrop. Keeping them above a
+    // loaded image tints it and makes the fallback look visible through it.
+    Item {
+        anchors.fill: parent
+        visible: selectedWallpaper.status !== Image.Ready
 
-    Rectangle {
-        width: Math.max(360, parent.width * 0.34)
-        height: width
-        radius: width / 2
-        x: parent.width * 0.7
-        y: -height * 0.28
-        color: "#1943553d"
-    }
+        Rectangle {
+            width: Math.max(420, parent.width * 0.42)
+            height: width
+            radius: width / 2
+            x: -width * 0.22
+            y: parent.height * 0.42
+            color: "#214f362d"
+            rotation: -12
+        }
 
-    Rectangle {
-        width: Math.max(260, parent.width * 0.24)
-        height: width
-        radius: width / 2
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: parent.height * 0.56
-        color: "#123f493c"
+        Rectangle {
+            width: Math.max(360, parent.width * 0.34)
+            height: width
+            radius: width / 2
+            x: parent.width * 0.7
+            y: -height * 0.28
+            color: "#1943553d"
+        }
+
+        Rectangle {
+            width: Math.max(260, parent.width * 0.24)
+            height: width
+            radius: width / 2
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: parent.height * 0.56
+            color: "#123f493c"
+        }
     }
 
     Text {

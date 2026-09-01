@@ -251,6 +251,10 @@ configurations. Zsh uses `Ctrl-R` and `Ctrl-Up` for Atuin while leaving plain Up
 on local shell history; fzf provides `Ctrl-T` and `Alt-C`. The authored
 Powerlevel10k layout is stored at `config/zsh/p10k.zsh` and linked to
 `~/.p10k.zsh`, so its exact layout follows the repository to a new machine.
+Fresh installations reserve `~/.nvm` so the official Node/NVM installer and
+its documented source command agree. Existing NVM installations under
+`~/.config/nvm` remain supported and are not moved; restart Zsh to load either
+location automatically.
 Running `p10k configure` updates that managed file through the link. A generated
 color overlay makes the layout follow the active Cozy palette. The same palette
 controls command highlighting, shell completion, and `ls`/eza file-type colors.

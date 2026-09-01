@@ -141,6 +141,20 @@ configure_default_apps() {
   log 'Ristretto is the default image viewer.'
 }
 
+prepare_nvm_install_location() {
+  if [[ -d "${HOME}/.nvm" ]]; then
+    log 'Preserving the standard NVM directory at ~/.nvm.'
+  elif [[ -d "${HOME}/.config/nvm" ]]; then
+    log 'Preserving the existing XDG NVM installation at ~/.config/nvm.'
+  else
+    # NVM rejects an explicitly selected non-default directory when it does
+    # not exist. Preparing its conventional location also keeps the official
+    # Node installation site's follow-up `~/.nvm/nvm.sh` command valid.
+    run mkdir -p -- "${HOME}/.nvm"
+    log 'Prepared ~/.nvm for the official Node installer.'
+  fi
+}
+
 set_default_shell() {
   local user_name current_shell zsh_path
 
@@ -186,6 +200,7 @@ set_default_shell
 configure_default_apps
 
 run mkdir -p -- "${CONFIG_ROOT}" "${LOCAL_BIN}" "${LOCAL_APPLICATIONS}" "${LOCAL_ICONS}"
+prepare_nvm_install_location
 link_path "${PROJECT_ROOT}/config/hypr" "${CONFIG_ROOT}/hypr"
 link_path "${PROJECT_ROOT}/config/quickshell" "${CONFIG_ROOT}/quickshell"
 link_path "${PROJECT_ROOT}/config/cliphist" "${CONFIG_ROOT}/cliphist"
