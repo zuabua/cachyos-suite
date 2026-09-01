@@ -12,10 +12,17 @@ if [[ -r "${XDG_CACHE_HOME:-${HOME}/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" 
   source "${XDG_CACHE_HOME:-${HOME}/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
 fi
 
-# Preserve the user's existing Node toolchain. NVM owns the active Node PATH,
-# including global commands such as npm, npx, and Codex.
-export NVM_DIR="${HOME}/.config/nvm"
-if [[ -s "${NVM_DIR}/nvm.sh" ]]; then
+# Preserve an existing Node toolchain without forcing a nonexistent custom
+# NVM_DIR. A fresh official NVM install can therefore use ~/.nvm, while older
+# Cozy installations under the XDG configuration directory keep working.
+if [[ -d "${HOME}/.nvm" ]]; then
+  export NVM_DIR="${HOME}/.nvm"
+elif [[ -d "${HOME}/.config/nvm" ]]; then
+  export NVM_DIR="${HOME}/.config/nvm"
+else
+  unset NVM_DIR
+fi
+if [[ -n "${NVM_DIR:-}" && -s "${NVM_DIR}/nvm.sh" ]]; then
   source "${NVM_DIR}/nvm.sh"
 fi
 
