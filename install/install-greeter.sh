@@ -9,6 +9,7 @@ readonly THEME_TARGET="/usr/share/sddm/themes/cozy"
 readonly CONFIG_TARGET="/etc/sddm.conf.d/10-cozy.conf"
 readonly BACKUP_ROOT="/var/lib/cozy-desktop/greeter-backups"
 readonly INSTALL_ID="$(date +%Y%m%d-%H%M%S)-$$"
+readonly UWSM_SESSION="/usr/share/wayland-sessions/hyprland-uwsm.desktop"
 DRY_RUN=false
 
 usage() {
@@ -55,6 +56,12 @@ command -v sddm-greeter-qt6 >/dev/null || {
   exit 1
 }
 
+[[ -f "${UWSM_SESSION}" ]] || {
+  printf 'The Hyprland UWSM session is missing at %s. Install the uwsm package first.\n' \
+    "${UWSM_SESSION}" >&2
+  exit 1
+}
+
 backup_system_path "${THEME_TARGET}"
 backup_system_path "${CONFIG_TARGET}"
 
@@ -77,10 +84,17 @@ else
   sudo chmod 0644 "${CONFIG_TARGET}"
 fi
 
+# Installing a greeter is expected to make it the boot login path. Enabling the
+# unit is safe for the active session: systemd applies it on the next graphical
+# boot, while deliberately not starting or restarting SDDM here.
+run_root systemctl enable sddm.service
+run_root systemctl set-default graphical.target
+
 if [[ "${DRY_RUN}" == true ]]; then
   printf '%s\n' '[cozy-greeter] Preview complete; no system files were changed.'
 else
   printf '%s\n' \
-    '[cozy-greeter] Theme installed and selected.' \
-    '[cozy-greeter] It will appear the next time SDDM starts; this script does not restart your session.'
+    '[cozy-greeter] Theme installed, selected, and SDDM enabled for graphical boot.' \
+    '[cozy-greeter] It will appear after the next reboot; this script did not interrupt your current session.' \
+    '[cozy-greeter] Use the Hyprland (uwsm-managed) session.'
 fi

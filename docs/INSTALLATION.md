@@ -236,10 +236,13 @@ Then install and select the theme:
 ```
 
 Existing Cozy theme and configuration paths are backed up beneath
-`/var/lib/cozy-desktop/greeter-backups/`. The script does not restart SDDM or
-interrupt the current session; the theme takes effect the next time SDDM
-starts. The installer snapshots the currently active Cozy palette, so re-run
-it after a theme change when you also want the login screen to match.
+`/var/lib/cozy-desktop/greeter-backups/`. The script enables `sddm.service`,
+sets the system's default boot target to `graphical.target`, and verifies that
+the **Hyprland (uwsm-managed)** session is installed. It does not start or
+restart SDDM, so the current session is not interrupted; the greeter takes
+effect after the next reboot. The installer snapshots the currently active
+Cozy palette, so re-run it after a theme change when you also want the login
+screen to match.
 
 ## Terminal environment
 
