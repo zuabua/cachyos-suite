@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+HOME = Path.home()
+CONFIG_ROOT = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
+STATE_ROOT = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "cozy-desktop"
+SNAPSHOTS = STATE_ROOT / "snapshots"
+MIGRATION_STATE = STATE_ROOT / "migration.json"
+VERSION = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+
+class LifecycleError(RuntimeError):
+    pass
+
+def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(command, text=True, **kwargs)
+
+def git_value(*args: str) -> str:
+    result = run(["git", "-C", str(ROOT), *args], capture_output=True)
+    return result.stdout.strip() if result.returncode == 0 else "unavailable"
+
+def snapshot_id(label: str = "manual") -> str:
+    safe = "".join(c for c in label.lower() if c.isalnum() or c in "-_")[:24]
+    return dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + (safe or "manual")
+
+def create_snapshot(label: str) -> Path:
+    identifier = snapshot_id(label)
+    destination = SNAPSHOTS / identifier
+    destination.mkdir(parents=True, exist_ok=False)
+    with tarfile.open(destination / "state.tar.gz", "w:gz") as archive:
+        for name, source in {"host.env": ROOT / "hosts/local.env", "cozy-state": CONFIG_ROOT / "cozy"}.items():
+            if source.exists():
+                archive.add(source, arcname=name, recursive=True)
+    metadata = {"id": identifier, "created": dt.datetime.now(dt.timezone.utc).isoformat(),
+                "version": VERSION, "git_commit": git_value("rev-parse", "HEAD"), "label": label}
+    (destination / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    print(destination)
+    return destination
+
+def list_snapshots(as_json: bool) -> None:
+    values = []
+    for path in sorted(SNAPSHOTS.glob("*/metadata.json"), reverse=True):
+        try: values.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError): continue
+    if as_json: print(json.dumps(values, separators=(",", ":")))
+    elif not values: print("No Cozy snapshots yet.")
+    else:
+        for value in values: print(f"{value['id']}  {value.get('version', '?')}  {value.get('label', '')}")
+
+def rollback(identifier: str) -> None:
+    archive_path = SNAPSHOTS / identifier / "state.tar.gz"
+    if not archive_path.is_file(): raise LifecycleError(f"Unknown snapshot: {identifier}")
+    safety = create_snapshot("before-rollback")
+    with tempfile.TemporaryDirectory(prefix="cozy-rollback-") as temporary:
+        with tarfile.open(archive_path, "r:gz") as archive: archive.extractall(temporary, filter="data")
+        extracted = Path(temporary)
+        if (extracted / "host.env").is_file(): shutil.copy2(extracted / "host.env", ROOT / "hosts/local.env")
+        if (extracted / "cozy-state").is_dir():
+            (CONFIG_ROOT / "cozy").mkdir(parents=True, exist_ok=True)
+            shutil.copytree(extracted / "cozy-state", CONFIG_ROOT / "cozy", dirs_exist_ok=True)
+    print(f"Restored {identifier}. Safety snapshot: {safety.name}")
+
+def migrate() -> None:
+    STATE_ROOT.mkdir(parents=True, exist_ok=True)
+    value = {"schema": 1, "version": VERSION, "migrated": dt.datetime.now(dt.timezone.utc).isoformat()}
+    temporary = MIGRATION_STATE.with_suffix(".tmp")
+    temporary.write_text(json.dumps(value, separators=(",", ":")) + "\n", encoding="utf-8")
+    os.replace(temporary, MIGRATION_STATE)
+    print(f"State schema 1 is current for Cozy {VERSION}.")
+
+def update_check() -> None:
+    if git_value("status", "--porcelain"):
+        raise LifecycleError("The project has local changes; update is disabled until they are committed or saved")
+    result = run(["git", "-C", str(ROOT), "fetch", "--quiet"], capture_output=True)
+    if result.returncode != 0: raise LifecycleError(result.stderr.strip() or "Could not fetch updates")
+    print(f"Current version: {VERSION}; upstream commits available: {git_value('rev-list', '--count', 'HEAD..@{upstream}')}")
+
+def update_apply() -> None:
+    update_check(); create_snapshot("before-update")
+    if run(["git", "-C", str(ROOT), "pull", "--ff-only"]).returncode != 0:
+        raise LifecycleError("Update could not be applied with a fast-forward")
+    migrate(); print("Code updated. Run ./install.sh to reconcile managed links and optional packages.")
+
+def support_bundle(destination: str | None) -> None:
+    output = Path(destination).expanduser() if destination else Path.cwd() / f"cozy-support-{dt.datetime.now():%Y%m%d-%H%M%S}.tar.gz"
+    with tempfile.TemporaryDirectory(prefix="cozy-support-") as temporary:
+        staging = Path(temporary)
+        commands = {"cozy-status.txt": [str(ROOT / "bin/cozy"), "status"],
+                    "doctor.txt": [str(ROOT / "install/doctor.sh")],
+                    "event-summary.json": [str(ROOT / "bin/cozy-log"), "status", "--json"],
+                    "gpu.json": [str(ROOT / "bin/cozy-gpu"), "status", "--json"],
+                    "hyprland-version.txt": ["hyprctl", "version"],
+                    "monitors.json": [str(ROOT / "bin/cozy-ipc"), "hypr", "monitors"]}
+        for filename, command in commands.items():
+            try:
+                result = run(command, capture_output=True, timeout=15)
+                (staging / filename).write_text(result.stdout + result.stderr, encoding="utf-8")
+            except (OSError, subprocess.SubprocessError) as error:
+                (staging / filename).write_text(str(error) + "\n", encoding="utf-8")
+        (staging / "metadata.json").write_text(json.dumps({"version": VERSION, "commit": git_value("rev-parse", "HEAD"),
+            "created": dt.datetime.now(dt.timezone.utc).isoformat()}, indent=2) + "\n", encoding="utf-8")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(output, "w:gz") as archive:
+            for item in staging.iterdir(): archive.add(item, arcname=item.name)
+    print(output)
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="cozy-lifecycle"); subs = parser.add_subparsers(dest="command", required=True)
+    subs.add_parser("version"); backup = subs.add_parser("backup"); backup.add_argument("label", nargs="?", default="manual")
+    listing = subs.add_parser("list"); listing.add_argument("--json", action="store_true")
+    restore = subs.add_parser("rollback"); restore.add_argument("snapshot"); subs.add_parser("migrate")
+    update = subs.add_parser("update"); update.add_argument("action", choices=("check", "apply"), default="check", nargs="?")
+    support = subs.add_parser("support-bundle"); support.add_argument("destination", nargs="?"); args = parser.parse_args()
+    if args.command == "version": print(VERSION)
+    elif args.command == "backup": create_snapshot(args.label)
+    elif args.command == "list": list_snapshots(args.json)
+    elif args.command == "rollback": rollback(args.snapshot)
+    elif args.command == "migrate": migrate()
+    elif args.command == "update": update_apply() if args.action == "apply" else update_check()
+    else: support_bundle(args.destination)
+    return 0
+
+if __name__ == "__main__":
+    try: raise SystemExit(main())
+    except LifecycleError as error:
+        print(f"cozy-lifecycle: {error}", file=sys.stderr); raise SystemExit(2)

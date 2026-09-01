@@ -1,0 +1,1667 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import colorsys
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+HOME = Path.home()
+CONFIG_ROOT = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
+STATE_DIR = CONFIG_ROOT / "cozy"
+STATE_FILE = STATE_DIR / "theme.json"
+ACTIVE_FILE = STATE_DIR / "palette.json"
+ACTIVE_STYLE_FILE = STATE_DIR / "style.json"
+GENERATED_DIR = STATE_DIR / "generated"
+USER_THEME_DIR = STATE_DIR / "themes"
+USER_STYLE_DIR = STATE_DIR / "styles"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+BUILTIN_THEME_DIR = PROJECT_ROOT / "themes"
+BUILTIN_STYLE_DIR = PROJECT_ROOT / "styles"
+WALLPAPER_STATE = STATE_DIR / "wallpapers.json"
+HOST_ENV = STATE_DIR / "host.env"
+DEFAULT_THEME = "cozy-evening"
+DEFAULT_STYLE = "cozy"
+HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+HEX_ALPHA = re.compile(r"^[0-9a-fA-F]{2}$")
+THEME_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+ROLES = (
+    "background",
+    "surface",
+    "surfaceRaised",
+    "surfaceHover",
+    "border",
+    "text",
+    "textMuted",
+    "accent",
+    "sage",
+    "danger",
+    "warning",
+    "blue",
+    "purple",
+    "cyan",
+)
+OPTIONAL_ROLES = ("barText",)
+STYLE_INTEGER_RANGES = {
+    "radiusSmall": (0, 24),
+    "radiusMedium": (0, 32),
+    "radiusLarge": (0, 48),
+    "spaceXs": (2, 8),
+    "spaceSm": (4, 14),
+    "spaceMd": (8, 20),
+    "spaceLg": (12, 28),
+    "spaceXl": (16, 36),
+    "barHeight": (26, 42),
+    "barMargin": (0, 12),
+    "animationFast": (0, 240),
+    "animationNormal": (0, 360),
+    "borderWidth": (0, 2),
+    "barIslandBorderWidth": (0, 2),
+    "windowRounding": (0, 24),
+    "windowTopInset": (0, 48),
+    "fontScale": (90, 110),
+    "barFontScale": (100, 125),
+    "bodyWeight": (300, 600),
+    "mediumWeight": (400, 700),
+    "strongWeight": (500, 800),
+    "headingWeight": (500, 800),
+}
+STYLE_ALPHA_ROLES = (
+    "surfaceAlpha",
+    "raisedAlpha",
+    "frostedAlpha",
+    "frostedStrongAlpha",
+    "hoverAlpha",
+    "borderAlpha",
+    "barIslandAlpha",
+    "barAccentAlpha",
+)
+STYLE_FONT_ROLES = ("fontFamily", "monoFamily", "terminalFamily")
+STYLE_FONT_FAMILY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,79}$")
+STYLE_BOOLEAN_ROLES = ("monochromeBar",)
+STYLE_TOKEN_DEFAULTS = {
+    "fontScale": 100,
+    "barFontScale": 100,
+    "bodyWeight": 400,
+    "mediumWeight": 500,
+    "strongWeight": 600,
+    "headingWeight": 600,
+}
+
+
+class ThemeError(RuntimeError):
+    pass
+
+
+def atomic_write(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(prefix=f"{path.name}.", dir=path.parent)
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def write_json(path: Path, value: object) -> None:
+    atomic_write(path, json.dumps(value, indent=2, sort_keys=True) + "\n")
+
+
+def read_json(path: Path, fallback: object | None = None) -> object:
+    try:
+        with path.open(encoding="utf-8") as handle:
+            return json.load(handle)
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        if fallback is not None:
+            return fallback
+        raise ThemeError(f"Could not read {path}")
+
+
+def validate_palette(palette: object) -> dict[str, str]:
+    if not isinstance(palette, dict):
+        raise ThemeError("Theme palette must be an object")
+    missing = [role for role in ROLES if role not in palette]
+    if missing:
+        raise ThemeError("Theme is missing: " + ", ".join(missing))
+    result: dict[str, str] = {}
+    for role in ROLES:
+        color = palette[role]
+        if not isinstance(color, str) or not HEX_COLOR.fullmatch(color):
+            raise ThemeError(f"Invalid color for {role}: {color!r}")
+        result[role] = color.lower()
+    for role in OPTIONAL_ROLES:
+        if role not in palette:
+            continue
+        color = palette[role]
+        if not isinstance(color, str) or not HEX_COLOR.fullmatch(color):
+            raise ThemeError(f"Invalid color for {role}: {color!r}")
+        result[role] = color.lower()
+    return result
+
+
+def validate_theme(value: object, source: str = "theme") -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise ThemeError(f"{source} must contain a JSON object")
+    theme_id = value.get("id")
+    name = value.get("name")
+    if not isinstance(theme_id, str) or not THEME_ID.fullmatch(theme_id):
+        raise ThemeError(f"{source} has an invalid id")
+    if not isinstance(name, str) or not name.strip():
+        raise ThemeError(f"{source} has an invalid name")
+    return {
+        "id": theme_id,
+        "name": name.strip(),
+        "description": str(value.get("description", "")).strip(),
+        "palette": validate_palette(value.get("palette")),
+    }
+
+
+def validate_style(value: object, source: str = "interface style") -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise ThemeError(f"{source} must contain a JSON object")
+    style_id = value.get("id")
+    name = value.get("name")
+    tokens = value.get("tokens")
+    if not isinstance(style_id, str) or not THEME_ID.fullmatch(style_id):
+        raise ThemeError(f"{source} has an invalid id")
+    if not isinstance(name, str) or not name.strip():
+        raise ThemeError(f"{source} has an invalid name")
+    if not isinstance(tokens, dict):
+        raise ThemeError(f"{source} has no token object")
+    normalized: dict[str, object] = {}
+    for token, bounds in STYLE_INTEGER_RANGES.items():
+        number = tokens.get(token, STYLE_TOKEN_DEFAULTS.get(token))
+        if isinstance(number, bool) or not isinstance(number, int) or not bounds[0] <= number <= bounds[1]:
+            raise ThemeError(f"{source} has an invalid {token}")
+        normalized[token] = number
+    for token in STYLE_ALPHA_ROLES:
+        alpha = tokens.get(token)
+        if not isinstance(alpha, str) or not HEX_ALPHA.fullmatch(alpha):
+            raise ThemeError(f"{source} has an invalid {token}")
+        normalized[token] = alpha.lower()
+    for token in STYLE_FONT_ROLES:
+        family = tokens.get(token, tokens.get("monoFamily") if token == "terminalFamily" else None)
+        if not isinstance(family, str) or not STYLE_FONT_FAMILY.fullmatch(family.strip()):
+            raise ThemeError(f"{source} has an invalid {token}")
+        normalized[token] = family.strip()
+    for token in STYLE_BOOLEAN_ROLES:
+        enabled = tokens.get(token)
+        if not isinstance(enabled, bool):
+            raise ThemeError(f"{source} has an invalid {token}")
+        normalized[token] = enabled
+    bar_text = tokens.get("barTextOverride", "")
+    if not isinstance(bar_text, str) or (bar_text and not HEX_COLOR.fullmatch(bar_text)):
+        raise ThemeError(f"{source} has an invalid barTextOverride")
+    normalized["barTextOverride"] = bar_text.lower()
+    return {
+        "id": style_id,
+        "name": name.strip(),
+        "description": str(value.get("description", "")).strip(),
+        "tokens": normalized,
+    }
+
+
+def discover_themes() -> dict[str, dict[str, object]]:
+    themes: dict[str, dict[str, object]] = {}
+    for directory in (BUILTIN_THEME_DIR, USER_THEME_DIR):
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.glob("*.json")):
+            try:
+                theme = validate_theme(read_json(path), str(path))
+            except ThemeError as error:
+                print(f"cozy-theme: {error}", file=sys.stderr)
+                continue
+            themes[str(theme["id"])] = theme
+    return themes
+
+
+def discover_styles() -> dict[str, dict[str, object]]:
+    styles: dict[str, dict[str, object]] = {}
+    for directory in (BUILTIN_STYLE_DIR, USER_STYLE_DIR):
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.glob("*.json")):
+            try:
+                style = validate_style(read_json(path), str(path))
+            except ThemeError as error:
+                print(f"cozy-theme: {error}", file=sys.stderr)
+                continue
+            styles[str(style["id"])] = style
+    return styles
+
+
+def default_state() -> dict[str, object]:
+    return {
+        "mode": "manual",
+        "selectedTheme": DEFAULT_THEME,
+        "selectedStyle": DEFAULT_STYLE,
+        "automaticSource": "primary",
+        "overrides": {},
+        "generated": None,
+    }
+
+
+def load_state() -> dict[str, object]:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    state_exists = STATE_FILE.is_file()
+    state = read_json(STATE_FILE, default_state())
+    if not isinstance(state, dict) or state.get("mode") not in ("manual", "automatic"):
+        state = default_state()
+    base = default_state()
+    base.update(state)
+    overrides = base.get("overrides")
+    if not isinstance(overrides, dict):
+        base["overrides"] = {}
+    if not state_exists:
+        save_state(base)
+    return base
+
+
+def save_state(state: dict[str, object]) -> None:
+    write_json(STATE_FILE, state)
+
+
+def rgb(color: str) -> tuple[float, float, float]:
+    return tuple(int(color[index : index + 2], 16) / 255 for index in (1, 3, 5))  # type: ignore[return-value]
+
+
+def hex_color(value: tuple[float, float, float]) -> str:
+    channels = [max(0, min(255, round(channel * 255))) for channel in value]
+    return "#" + "".join(f"{channel:02x}" for channel in channels)
+
+
+def mix(left: str, right: str, amount: float) -> str:
+    a, b = rgb(left), rgb(right)
+    return hex_color(tuple(a[index] * (1 - amount) + b[index] * amount for index in range(3)))
+
+
+def tune(color: str, lightness: float, saturation: float | None = None) -> str:
+    hue, current_lightness, current_saturation = colorsys.rgb_to_hls(*rgb(color))
+    del current_lightness
+    return hex_color(colorsys.hls_to_rgb(hue, lightness, current_saturation if saturation is None else saturation))
+
+
+def hue_and_saturation(color: str) -> tuple[float, float, float]:
+    hue, lightness, saturation = colorsys.rgb_to_hls(*rgb(color))
+    return hue, saturation, lightness
+
+
+def choose_color(colors: list[str], hue_min: float, hue_max: float, fallback: str) -> str:
+    matches = []
+    for color in colors:
+        hue, saturation, lightness = hue_and_saturation(color)
+        inside = hue_min <= hue <= hue_max if hue_min <= hue_max else hue >= hue_min or hue <= hue_max
+        if inside and saturation >= 0.16 and 0.12 <= lightness <= 0.88:
+            matches.append((saturation - abs(lightness - 0.52) * 0.35, color))
+    return max(matches, default=(0, fallback))[1]
+
+
+def image_colors(image: Path) -> list[str]:
+    if not image.is_file():
+        raise ThemeError(f"Wallpaper does not exist: {image}")
+    magick = shutil.which("magick")
+    if not magick:
+        raise ThemeError("ImageMagick is required for automatic themes")
+    command = [
+        magick,
+        str(image),
+        "-auto-orient",
+        "-resize",
+        "96x96^",
+        "-gravity",
+        "center",
+        "-extent",
+        "96x96",
+        "-colors",
+        "12",
+        "-format",
+        "%c",
+        "histogram:info:-",
+    ]
+    result = subprocess.run(command, check=False, text=True, capture_output=True)
+    if result.returncode != 0:
+        raise ThemeError(result.stderr.strip() or "ImageMagick could not read the wallpaper")
+    weighted: list[tuple[int, str]] = []
+    for line in result.stdout.splitlines():
+        match = re.search(r"^\s*(\d+):.*#([0-9A-Fa-f]{6,16})\s", line)
+        if not match:
+            continue
+        digits = match.group(2)
+        if len(digits) in (12, 16):
+            digits = digits[0:2] + digits[4:6] + digits[8:10]
+        elif len(digits) in (6, 8):
+            digits = digits[:6]
+        else:
+            continue
+        weighted.append((int(match.group(1)), "#" + digits.lower()))
+    if not weighted:
+        raise ThemeError("No colors could be extracted from the wallpaper")
+    weighted.sort(reverse=True)
+    return [color for _, color in weighted]
+
+
+def generate_theme(image: Path) -> dict[str, object]:
+    colors = image_colors(image)
+    dominant = colors[0]
+    accent_source = max(
+        colors,
+        key=lambda color: hue_and_saturation(color)[1] * 1.8
+        - abs(hue_and_saturation(color)[2] - 0.5) * 0.5,
+    )
+    dominant_hue, dominant_saturation, _ = hue_and_saturation(dominant)
+    background = tune(dominant, 0.075, min(0.16, dominant_saturation * 0.45))
+    text = "#f2eee8" if not 0.48 <= dominant_hue <= 0.72 else "#eaf0f3"
+    accent_hue, accent_saturation, _ = hue_and_saturation(accent_source)
+    accent = hex_color(colorsys.hls_to_rgb(accent_hue, 0.62, max(0.38, min(0.72, accent_saturation))))
+    palette = {
+        "background": background,
+        "surface": tune(dominant, 0.13, min(0.22, dominant_saturation * 0.58)),
+        "surfaceRaised": tune(dominant, 0.18, min(0.25, dominant_saturation * 0.62)),
+        "surfaceHover": tune(dominant, 0.24, min(0.28, dominant_saturation * 0.68)),
+        "border": mix(background, text, 0.29),
+        "text": text,
+        "textMuted": mix(background, text, 0.68),
+        "accent": accent,
+        "sage": tune(choose_color(colors, 0.20, 0.46, "#9caf88"), 0.62, 0.46),
+        "danger": tune(choose_color(colors, 0.94, 0.06, "#d47772"), 0.64, 0.52),
+        "warning": tune(choose_color(colors, 0.07, 0.18, "#d6aa72"), 0.64, 0.50),
+        "blue": tune(choose_color(colors, 0.50, 0.68, "#86a4b6"), 0.62, 0.46),
+        "purple": tune(choose_color(colors, 0.70, 0.91, "#b08aa3"), 0.62, 0.44),
+        "cyan": tune(choose_color(colors, 0.44, 0.55, "#83aaa4"), 0.60, 0.42),
+    }
+    return {
+        "id": "wallpaper-generated",
+        "name": f"Wallpaper · {image.stem}",
+        "description": "Generated from the primary wallpaper",
+        "image": str(image.resolve()),
+        "palette": validate_palette(palette),
+    }
+
+
+def apply_theme(theme: dict[str, object], state: dict[str, object], source: str) -> dict[str, object]:
+    palette = dict(validate_palette(theme["palette"]))
+    overrides = state.get("overrides", {})
+    if isinstance(overrides, dict):
+        for role, color in overrides.items():
+            if role in ROLES + OPTIONAL_ROLES and isinstance(color, str) and HEX_COLOR.fullmatch(color):
+                palette[role] = color.lower()
+    active = {
+        "id": theme["id"],
+        "name": theme["name"],
+        "description": theme.get("description", ""),
+        "source": source,
+        "palette": palette,
+    }
+    write_json(ACTIVE_FILE, active)
+    write_adapters(palette)
+    return active
+
+
+def apply_style(style: dict[str, object]) -> dict[str, object]:
+    active = validate_style(style)
+    write_json(ACTIVE_STYLE_FILE, active)
+    write_style_adapter(active["tokens"])
+    return active
+
+
+def write_style_adapter(tokens: object) -> None:
+    if not isinstance(tokens, dict):
+        raise ThemeError("Interface style has no normalized tokens")
+    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+    rounding = int(tokens["windowRounding"])
+    top_inset = int(tokens["windowTopInset"])
+    font_family = str(tokens["fontFamily"])
+    mono_family = str(tokens["monoFamily"])
+    terminal_family = str(tokens["terminalFamily"])
+    font_scale = int(tokens["fontScale"])
+    radius_small = int(tokens["radiusSmall"])
+    radius_medium = int(tokens["radiusMedium"])
+    radius_large = int(tokens["radiusLarge"])
+    border_width = int(tokens["borderWidth"])
+    angular = bool(tokens["monochromeBar"])
+    active_theme = read_json(ACTIVE_FILE, {})
+    active_palette = active_theme.get("palette", {}) \
+        if isinstance(active_theme, dict) else {}
+    surface = str(active_palette.get("surface", "#2b2528"))
+    raised = str(active_palette.get("surfaceRaised", "#3a3235"))
+    if not HEX_COLOR.fullmatch(surface):
+        surface = "#2b2528"
+    if not HEX_COLOR.fullmatch(raised):
+        raised = "#3a3235"
+    surface_alpha = str(tokens["surfaceAlpha"])
+    raised_alpha = str(tokens["raisedAlpha"])
+    # The lock screen should preserve a readable hint of the wallpaper even
+    # when the active desktop style otherwise uses fully opaque planes.
+    lock_surface_alpha = "b8" if angular else surface_alpha
+    lock_raised_alpha = "d8" if angular else raised_alpha
+    atomic_write(
+        GENERATED_DIR / "hyprland-style.lua",
+        "-- Generated by cozy-theme. Do not edit this file directly.\n"
+        f"return {{ rounding = {rounding}, top_inset = {top_inset} }}\n",
+    )
+    atomic_write(
+        GENERATED_DIR / "kitty-font.conf",
+        "# Generated by cozy-theme. Do not edit this file directly.\n"
+        f"font_family {terminal_family}\n"
+        f"font_size {11 * font_scale / 100:.1f}\n",
+    )
+    atomic_write(
+        GENERATED_DIR / "gtk-typography.css",
+        "/* Generated by cozy-theme. Do not edit directly. */\n"
+        f'* {{ font-family: "{font_family}"; }}\n',
+    )
+    atomic_write(
+        GENERATED_DIR / "hyprlock-style.conf",
+        "# Generated by cozy-theme. Do not edit this file directly.\n"
+        f"$cozyFont = {font_family}\n"
+        f"$cozyMonoFont = {mono_family}\n"
+        f"$cozyRadiusSmall = {radius_small}\n"
+        f"$cozyRadiusMedium = {radius_medium}\n"
+        f"$cozyRadiusLarge = {radius_large}\n"
+        f"$cozyBorderWidth = {border_width}\n"
+        f"$cozyShadowPasses = {0 if angular else 3}\n"
+        f"$cozyInputShadowPasses = {0 if angular else 1}\n"
+        "$cozyDotsRounding = -1\n"
+        f"$cozyLockSurface = rgba({surface[1:]}{lock_surface_alpha})\n"
+        f"$cozyLockRaised = rgba({raised[1:]}{lock_raised_alpha})\n",
+    )
+    sddm_path = GENERATED_DIR / "sddm-theme.conf"
+    if sddm_path.is_file():
+        sddm = sddm_path.read_text(encoding="utf-8")
+        entries = {
+            "Font": font_family,
+            "MonoFont": mono_family,
+            "RadiusSmall": str(radius_small),
+            "RadiusMedium": str(radius_medium),
+            "RadiusLarge": str(radius_large),
+            "BorderWidth": str(border_width),
+            "Angular": str(angular).lower(),
+            "Surface": f"#{surface_alpha}{surface[1:]}",
+            "SurfaceRaised": f"#{raised_alpha}{raised[1:]}",
+        }
+        for key, value in entries.items():
+            if re.search(rf"(?m)^{key}=.*$", sddm):
+                sddm = re.sub(rf"(?m)^{key}=.*$", f"{key}={value}", sddm)
+            else:
+                sddm += f"{key}={value}\n"
+        atomic_write(sddm_path, sddm)
+    if os.environ.get("COZY_THEME_NO_RELOAD") == "1":
+        return
+    if shutil.which("pkill"):
+        subprocess.run(
+            ["pkill", "-USR1", "-x", "kitty"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    if shutil.which("gsettings"):
+        gtk_font = f"{font_family} {max(9, round(10 * font_scale / 100))}"
+        for key, value in (
+            ("font-name", gtk_font),
+            ("gtk-theme", "Adwaita"),
+            ("gtk-theme", "Adwaita-dark"),
+        ):
+            subprocess.run(
+                ["gsettings", "set", "org.gnome.desktop.interface", key, value],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+    if not shutil.which("hyprctl"):
+        return
+    mode = read_json(STATE_DIR / "mode.json", {})
+    current_mode = str(mode.get("mode", "cozy")) if isinstance(mode, dict) else "cozy"
+    base_gap = 0 if current_mode == "game" else 4 if current_mode == "focus" else 8
+    effective_inset = 0 if current_mode == "game" else top_inset
+    subprocess.run(
+        [
+            "hyprctl",
+            "eval",
+            "hl.config({ "
+            f"decoration = {{ rounding = {rounding} }}, "
+            "general = { gaps_out = { "
+            f"top = {base_gap + effective_inset}, right = {base_gap}, "
+            f"bottom = {base_gap}, left = {base_gap} "
+            "} } })",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+
+
+def write_adapters(palette: dict[str, str]) -> None:
+    GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+    active_style = read_json(ACTIVE_STYLE_FILE, {})
+    active_tokens = active_style.get("tokens", {}) if isinstance(active_style, dict) else {}
+    interface_font = str(active_tokens.get("fontFamily", "Fira Sans"))
+    mono_font = str(active_tokens.get("monoFamily", "FiraCode Nerd Font"))
+    radius_small = int(active_tokens.get("radiusSmall", 10))
+    radius_medium = int(active_tokens.get("radiusMedium", 16))
+    radius_large = int(active_tokens.get("radiusLarge", 24))
+    border_width = int(active_tokens.get("borderWidth", 1))
+    angular = bool(active_tokens.get("monochromeBar", False))
+    surface_alpha = str(active_tokens.get("surfaceAlpha", "e6"))
+    raised_alpha = str(active_tokens.get("raisedAlpha", "f2"))
+    kitty = f"""# Generated by cozy-theme. Do not edit this file directly.
+foreground {palette['text']}
+background {palette['background']}
+selection_foreground {palette['background']}
+selection_background {palette['accent']}
+cursor {palette['accent']}
+cursor_text_color {palette['background']}
+url_color {palette['blue']}
+active_border_color {palette['accent']}
+inactive_border_color {palette['border']}
+bell_border_color {palette['danger']}
+active_tab_foreground {palette['background']}
+active_tab_background {palette['accent']}
+inactive_tab_foreground {palette['textMuted']}
+inactive_tab_background {palette['surface']}
+tab_bar_background {palette['background']}
+color0 {palette['surface']}
+color8 {palette['border']}
+color1 {palette['danger']}
+color9 {mix(palette['danger'], palette['text'], 0.18)}
+color2 {palette['sage']}
+color10 {mix(palette['sage'], palette['text'], 0.18)}
+color3 {palette['warning']}
+color11 {mix(palette['warning'], palette['text'], 0.18)}
+color4 {palette['blue']}
+color12 {mix(palette['blue'], palette['text'], 0.18)}
+color5 {palette['purple']}
+color13 {mix(palette['purple'], palette['text'], 0.18)}
+color6 {palette['cyan']}
+color14 {mix(palette['cyan'], palette['text'], 0.18)}
+color7 {palette['textMuted']}
+color15 {palette['text']}
+"""
+    atomic_write(GENERATED_DIR / "kitty-colors.conf", kitty)
+    tmux = f"""# Generated by cozy-theme. Do not edit this file directly.
+set -g status-style 'bg={palette['background']},fg={palette['textMuted']}'
+set -g status-left '#[fg={palette['background']},bg={palette['accent']},bold]  #S  #[fg={palette['accent']},bg={palette['background']}]'
+set -g status-right '#[fg={palette['border']}]#H  #[fg={palette['text']}]%H:%M #[fg={palette['accent']}]%d %b '
+set -g window-status-format ' #[fg={palette['textMuted']}]#I:#W '
+set -g window-status-current-format '#[fg={palette['background']},bg={palette['sage']},bold] #I:#W #[default]'
+set -g pane-border-style 'fg={palette['border']}'
+set -g pane-active-border-style 'fg={palette['accent']}'
+set -g message-style 'bg={palette['surface']},fg={palette['text']}'
+set -g mode-style 'bg={palette['accent']},fg={palette['background']}'
+"""
+    atomic_write(GENERATED_DIR / "tmux-colors.conf", tmux)
+
+    hyprlock = f"""# Generated by cozy-theme. Do not edit this file directly.
+$background = rgba({palette['background'][1:]}ff)
+$surface = rgba({palette['surface'][1:]}dc)
+$surfaceRaised = rgba({palette['surfaceRaised'][1:]}eb)
+$border = rgba({palette['border'][1:]}aa)
+$text = rgba({palette['text'][1:]}ff)
+$textSoft = rgba({palette['text'][1:]}e6)
+$textMuted = rgba({palette['textMuted'][1:]}ff)
+$textMutedSoft = rgba({palette['textMuted'][1:]}99)
+$sage = rgba({palette['sage'][1:]}ff)
+$danger = rgba({palette['danger'][1:]}ff)
+$accent = rgba({palette['accent'][1:]}ff)
+"""
+    atomic_write(GENERATED_DIR / "hyprlock-colors.conf", hyprlock)
+
+    hyprland = f"""-- Generated by cozy-theme. Do not edit this file directly.
+return {{
+  active = "rgba({palette['accent'][1:]}ee)",
+  secondary = "rgba({palette['sage'][1:]}dd)",
+  inactive = "rgba({palette['border'][1:]}88)",
+}}
+"""
+    atomic_write(GENERATED_DIR / "hyprland-colors.lua", hyprland)
+
+    sddm = f"""[General]
+Font={interface_font}
+MonoFont={mono_font}
+RadiusSmall={radius_small}
+RadiusMedium={radius_medium}
+RadiusLarge={radius_large}
+BorderWidth={border_width}
+Angular={str(angular).lower()}
+Background={palette['background']}
+Surface=#{surface_alpha}{palette['surface'][1:]}
+SurfaceRaised=#{raised_alpha}{palette['surfaceRaised'][1:]}
+Border={palette['border']}
+Text={palette['text']}
+TextMuted={palette['textMuted']}
+Accent={palette['accent']}
+Sage={palette['sage']}
+Danger={palette['danger']}
+"""
+    atomic_write(GENERATED_DIR / "sddm-theme.conf", sddm)
+
+    fzf = (
+        "export FZF_DEFAULT_OPTS='--height=45% --layout=reverse --border=rounded "
+        "--info=inline --prompt=\"❯ \" --pointer=\"›\" --marker=\"•\" "
+        f"--color=bg+:{palette['surface']},bg:{palette['background']},"
+        f"spinner:{palette['accent']},hl:{palette['warning']},"
+        f"fg:{palette['textMuted']},header:{palette['blue']},"
+        f"info:{palette['sage']},pointer:{palette['accent']},"
+        f"marker:{palette['accent']},fg+:{palette['text']},"
+        f"prompt:{palette['accent']},hl+:{palette['warning']},"
+        f"border:{palette['border']}'\n"
+    )
+    atomic_write(GENERATED_DIR / "fzf-colors.zsh", fzf)
+
+    # Powerlevel10k's generated configuration owns the prompt layout and
+    # behavior. This late-loaded adapter changes only colors, so a personal
+    # ~/.p10k.zsh remains intact while following the active Cozy palette.
+    p10k_roles = {
+        "accent": (
+            "POWERLEVEL9K_OS_ICON_FOREGROUND",
+            "POWERLEVEL9K_PROMPT_CHAR_OK_VIINS_FOREGROUND",
+            "POWERLEVEL9K_PROMPT_CHAR_OK_VICMD_FOREGROUND",
+            "POWERLEVEL9K_PROMPT_CHAR_OK_VIVIS_FOREGROUND",
+            "POWERLEVEL9K_PROMPT_CHAR_OK_VIOWR_FOREGROUND",
+            "POWERLEVEL9K_PACKAGE_FOREGROUND",
+            "POWERLEVEL9K_RBENV_FOREGROUND",
+            "POWERLEVEL9K_RVM_FOREGROUND",
+            "POWERLEVEL9K_ASDF_RUBY_FOREGROUND",
+        ),
+        "blue": (
+            "POWERLEVEL9K_DIR_FOREGROUND",
+            "POWERLEVEL9K_VIRTUALENV_FOREGROUND",
+            "POWERLEVEL9K_ANACONDA_FOREGROUND",
+            "POWERLEVEL9K_PYENV_FOREGROUND",
+            "POWERLEVEL9K_PYTHON_VERSION_FOREGROUND",
+            "POWERLEVEL9K_PUBLIC_IP_FOREGROUND",
+            "POWERLEVEL9K_PLENV_FOREGROUND",
+            "POWERLEVEL9K_PERLBREW_FOREGROUND",
+            "POWERLEVEL9K_NORDVPN_FOREGROUND",
+            "POWERLEVEL9K_CHEZMOI_SHELL_FOREGROUND",
+            "POWERLEVEL9K_TODO_FOREGROUND",
+            "POWERLEVEL9K_TIMEWARRIOR_FOREGROUND",
+            "POWERLEVEL9K_AZURE_OTHER_FOREGROUND",
+            "POWERLEVEL9K_GCLOUD_FOREGROUND",
+            "POWERLEVEL9K_GOOGLE_APP_CRED_DEFAULT_FOREGROUND",
+            "POWERLEVEL9K_ASDF_PYTHON_FOREGROUND",
+            "POWERLEVEL9K_ASDF_PERL_FOREGROUND",
+            "POWERLEVEL9K_ASDF_POSTGRES_FOREGROUND",
+        ),
+        "border": (
+            "POWERLEVEL9K_RULER_FOREGROUND",
+            "POWERLEVEL9K_MULTILINE_FIRST_PROMPT_GAP_FOREGROUND",
+            "POWERLEVEL9K_MULTILINE_FIRST_PROMPT_PREFIX_FOREGROUND",
+            "POWERLEVEL9K_MULTILINE_NEWLINE_PROMPT_PREFIX_FOREGROUND",
+            "POWERLEVEL9K_MULTILINE_LAST_PROMPT_PREFIX_FOREGROUND",
+        ),
+        "cyan": (
+            "POWERLEVEL9K_GOENV_FOREGROUND",
+            "POWERLEVEL9K_GO_VERSION_FOREGROUND",
+            "POWERLEVEL9K_WIFI_FOREGROUND",
+            "POWERLEVEL9K_IP_FOREGROUND",
+            "POWERLEVEL9K_VPN_IP_FOREGROUND",
+            "POWERLEVEL9K_FLUTTER_VERSION_FOREGROUND",
+            "POWERLEVEL9K_FVM_FOREGROUND",
+            "POWERLEVEL9K_NIX_SHELL_FOREGROUND",
+            "POWERLEVEL9K_TERRAFORM_OTHER_FOREGROUND",
+            "POWERLEVEL9K_TERRAFORM_VERSION_FOREGROUND",
+            "POWERLEVEL9K_ASDF_GOLANG_FOREGROUND",
+            "POWERLEVEL9K_ASDF_FLUTTER_FOREGROUND",
+        ),
+        "danger": (
+            "POWERLEVEL9K_PROMPT_CHAR_ERROR_VIINS_FOREGROUND",
+            "POWERLEVEL9K_PROMPT_CHAR_ERROR_VICMD_FOREGROUND",
+            "POWERLEVEL9K_PROMPT_CHAR_ERROR_VIVIS_FOREGROUND",
+            "POWERLEVEL9K_PROMPT_CHAR_ERROR_VIOWR_FOREGROUND",
+            "POWERLEVEL9K_STATUS_ERROR_FOREGROUND",
+            "POWERLEVEL9K_STATUS_ERROR_SIGNAL_FOREGROUND",
+            "POWERLEVEL9K_STATUS_ERROR_PIPE_FOREGROUND",
+            "POWERLEVEL9K_DISK_USAGE_CRITICAL_FOREGROUND",
+            "POWERLEVEL9K_LOAD_CRITICAL_FOREGROUND",
+            "POWERLEVEL9K_BATTERY_LOW_FOREGROUND",
+            "POWERLEVEL9K_CONTEXT_ROOT_FOREGROUND",
+            "POWERLEVEL9K_JENV_FOREGROUND",
+            "POWERLEVEL9K_JAVA_VERSION_FOREGROUND",
+            "POWERLEVEL9K_SCALAENV_FOREGROUND",
+            "POWERLEVEL9K_ASDF_JAVA_FOREGROUND",
+        ),
+        "purple": (
+            "POWERLEVEL9K_LUAENV_FOREGROUND",
+            "POWERLEVEL9K_LUA_VERSION_FOREGROUND",
+            "POWERLEVEL9K_DOTNET_VERSION_FOREGROUND",
+            "POWERLEVEL9K_KUBECONTEXT_DEFAULT_FOREGROUND",
+            "POWERLEVEL9K_SWAP_FOREGROUND",
+            "POWERLEVEL9K_ASDF_FOREGROUND",
+            "POWERLEVEL9K_PHPENV_FOREGROUND",
+            "POWERLEVEL9K_PHP_VERSION_FOREGROUND",
+            "POWERLEVEL9K_PER_DIRECTORY_HISTORY_LOCAL_FOREGROUND",
+            "POWERLEVEL9K_PER_DIRECTORY_HISTORY_GLOBAL_FOREGROUND",
+            "POWERLEVEL9K_ASDF_DOTNET_CORE_FOREGROUND",
+            "POWERLEVEL9K_ASDF_LUA_FOREGROUND",
+            "POWERLEVEL9K_ASDF_PHP_FOREGROUND",
+            "POWERLEVEL9K_ASDF_ERLANG_FOREGROUND",
+            "POWERLEVEL9K_ASDF_ELIXIR_FOREGROUND",
+        ),
+        "sage": (
+            "POWERLEVEL9K_VCS_CLEAN_FOREGROUND",
+            "POWERLEVEL9K_VCS_UNTRACKED_FOREGROUND",
+            "POWERLEVEL9K_VCS_VISUAL_IDENTIFIER_COLOR",
+            "POWERLEVEL9K_STATUS_OK_FOREGROUND",
+            "POWERLEVEL9K_STATUS_OK_PIPE_FOREGROUND",
+            "POWERLEVEL9K_BACKGROUND_JOBS_FOREGROUND",
+            "POWERLEVEL9K_NODEENV_FOREGROUND",
+            "POWERLEVEL9K_NODE_VERSION_FOREGROUND",
+            "POWERLEVEL9K_NODENV_FOREGROUND",
+            "POWERLEVEL9K_NVM_FOREGROUND",
+            "POWERLEVEL9K_BATTERY_CHARGING_FOREGROUND",
+            "POWERLEVEL9K_BATTERY_CHARGED_FOREGROUND",
+            "POWERLEVEL9K_YAZI_FOREGROUND",
+            "POWERLEVEL9K_NNN_FOREGROUND",
+            "POWERLEVEL9K_LF_FOREGROUND",
+            "POWERLEVEL9K_XPLR_FOREGROUND",
+            "POWERLEVEL9K_VIM_SHELL_FOREGROUND",
+            "POWERLEVEL9K_TASKWARRIOR_FOREGROUND",
+            "POWERLEVEL9K_AWS_EB_ENV_FOREGROUND",
+            "POWERLEVEL9K_ASDF_NODEJS_FOREGROUND",
+            "POWERLEVEL9K_ASDF_JULIA_FOREGROUND",
+        ),
+        "textMuted": (
+            "POWERLEVEL9K_DIR_SHORTENED_FOREGROUND",
+            "POWERLEVEL9K_VCS_LOADING_VISUAL_IDENTIFIER_COLOR",
+            "POWERLEVEL9K_CONTEXT_FOREGROUND",
+            "POWERLEVEL9K_CONTEXT_REMOTE_FOREGROUND",
+            "POWERLEVEL9K_CONTEXT_REMOTE_SUDO_FOREGROUND",
+            "POWERLEVEL9K_TIME_FOREGROUND",
+            "POWERLEVEL9K_RAM_FOREGROUND",
+            "POWERLEVEL9K_LOAD_NORMAL_FOREGROUND",
+            "POWERLEVEL9K_RANGER_FOREGROUND",
+            "POWERLEVEL9K_MIDNIGHT_COMMANDER_FOREGROUND",
+        ),
+        "warning": (
+            "POWERLEVEL9K_DIR_ANCHOR_FOREGROUND",
+            "POWERLEVEL9K_VCS_MODIFIED_FOREGROUND",
+            "POWERLEVEL9K_COMMAND_EXECUTION_TIME_FOREGROUND",
+            "POWERLEVEL9K_DIRENV_FOREGROUND",
+            "POWERLEVEL9K_DISK_USAGE_WARNING_FOREGROUND",
+            "POWERLEVEL9K_LOAD_WARNING_FOREGROUND",
+            "POWERLEVEL9K_BATTERY_DISCONNECTED_FOREGROUND",
+            "POWERLEVEL9K_RUST_VERSION_FOREGROUND",
+            "POWERLEVEL9K_HASKELL_STACK_FOREGROUND",
+            "POWERLEVEL9K_TOOLBOX_FOREGROUND",
+            "POWERLEVEL9K_AWS_DEFAULT_FOREGROUND",
+            "POWERLEVEL9K_ASDF_RUST_FOREGROUND",
+            "POWERLEVEL9K_ASDF_HASKELL_FOREGROUND",
+        ),
+    }
+    p10k_lines = ["# Generated by cozy-theme. Do not edit this file directly."]
+    for role, parameters in p10k_roles.items():
+        p10k_lines.extend(f"typeset -g {name}='{palette[role]}'" for name in parameters)
+    p10k_lines.extend(
+        (
+            "",
+            "# The lean preset's Git formatter embeds its colors inside the function.",
+            "# Replace those color tokens after ~/.p10k.zsh defines it, without changing its logic.",
+            "if (( $+functions[my_git_formatter] )); then",
+            "  functions[my_git_formatter]=${functions[my_git_formatter]//\\%76F/\\%F{" + palette["sage"] + "}}",
+            "  functions[my_git_formatter]=${functions[my_git_formatter]//\\%178F/\\%F{" + palette["warning"] + "}}",
+            "  functions[my_git_formatter]=${functions[my_git_formatter]//\\%39F/\\%F{" + palette["blue"] + "}}",
+            "  functions[my_git_formatter]=${functions[my_git_formatter]//\\%196F/\\%F{" + palette["danger"] + "}}",
+            "  functions[my_git_formatter]=${functions[my_git_formatter]//\\%244F/\\%F{" + palette["textMuted"] + "}}",
+            "fi",
+            "",
+        )
+    )
+    atomic_write(GENERATED_DIR / "p10k-colors.zsh", "\n".join(p10k_lines))
+
+    def shell_sgr(role: str, *, bold: bool = False) -> str:
+        channels = tuple(round(channel * 255) for channel in rgb(palette[role]))
+        weight = "1;" if bold else ""
+        return f"{weight}38;2;{channels[0]};{channels[1]};{channels[2]}"
+
+    ls_colors = {
+        "rs": "0",
+        "di": shell_sgr("blue", bold=True),
+        "ln": shell_sgr("cyan"),
+        "mh": shell_sgr("cyan"),
+        "pi": shell_sgr("warning"),
+        "so": shell_sgr("purple"),
+        "do": shell_sgr("purple"),
+        "bd": shell_sgr("warning"),
+        "cd": shell_sgr("warning"),
+        "or": shell_sgr("danger", bold=True),
+        "mi": shell_sgr("danger"),
+        "su": shell_sgr("danger", bold=True),
+        "sg": shell_sgr("warning", bold=True),
+        "ca": shell_sgr("warning"),
+        "tw": shell_sgr("blue", bold=True),
+        "ow": shell_sgr("blue"),
+        "st": shell_sgr("blue"),
+        "ex": shell_sgr("sage", bold=True),
+    }
+    extension_roles = {
+        "accent": ("md", "markdown", "rst", "txt", "pdf"),
+        "blue": ("c", "h", "cc", "cpp", "hpp", "py", "ts", "tsx", "json", "yaml", "yml"),
+        "cyan": ("go", "sh", "zsh", "fish", "css", "scss", "toml"),
+        "purple": ("lua", "vim", "html", "htm", "svg", "png", "jpg", "jpeg", "webp", "gif"),
+        "sage": ("lock", "service", "desktop"),
+        "warning": ("rs", "js", "jsx", "java", "kt", "zip", "tar", "gz", "xz", "zst", "7z"),
+        "danger": ("bak", "old", "tmp"),
+    }
+    for role, extensions in extension_roles.items():
+        for extension in extensions:
+            ls_colors[f"*.{extension}"] = shell_sgr(role)
+
+    shell = f"""# Generated by cozy-theme. Do not edit this file directly.
+export LS_COLORS='{':'.join(f'{kind}={style}' for kind, style in ls_colors.items())}'
+export EZA_COLORS="$LS_COLORS"
+export ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg={palette['border']}'
+
+typeset -gA ZSH_HIGHLIGHT_STYLES
+ZSH_HIGHLIGHT_STYLES[default]='fg={palette['text']}'
+ZSH_HIGHLIGHT_STYLES[unknown-token]='fg={palette['danger']}'
+ZSH_HIGHLIGHT_STYLES[reserved-word]='fg={palette['purple']},bold'
+ZSH_HIGHLIGHT_STYLES[suffix-alias]='fg={palette['accent']}'
+ZSH_HIGHLIGHT_STYLES[global-alias]='fg={palette['accent']}'
+ZSH_HIGHLIGHT_STYLES[precommand]='fg={palette['warning']}'
+ZSH_HIGHLIGHT_STYLES[commandseparator]='fg={palette['border']}'
+ZSH_HIGHLIGHT_STYLES[autodirectory]='fg={palette['blue']},underline'
+ZSH_HIGHLIGHT_STYLES[path]='fg={palette['blue']}'
+ZSH_HIGHLIGHT_STYLES[path_pathseparator]='fg={palette['border']}'
+ZSH_HIGHLIGHT_STYLES[path_prefix]='fg={palette['blue']}'
+ZSH_HIGHLIGHT_STYLES[path_prefix_pathseparator]='fg={palette['border']}'
+ZSH_HIGHLIGHT_STYLES[globbing]='fg={palette['cyan']}'
+ZSH_HIGHLIGHT_STYLES[history-expansion]='fg={palette['warning']}'
+ZSH_HIGHLIGHT_STYLES[command-substitution]='fg={palette['text']}'
+ZSH_HIGHLIGHT_STYLES[command-substitution-delimiter]='fg={palette['purple']}'
+ZSH_HIGHLIGHT_STYLES[process-substitution]='fg={palette['text']}'
+ZSH_HIGHLIGHT_STYLES[process-substitution-delimiter]='fg={palette['purple']}'
+ZSH_HIGHLIGHT_STYLES[single-hyphen-option]='fg={palette['cyan']}'
+ZSH_HIGHLIGHT_STYLES[double-hyphen-option]='fg={palette['cyan']}'
+ZSH_HIGHLIGHT_STYLES[back-quoted-argument]='fg={palette['sage']}'
+ZSH_HIGHLIGHT_STYLES[back-quoted-argument-delimiter]='fg={palette['purple']}'
+ZSH_HIGHLIGHT_STYLES[single-quoted-argument]='fg={palette['sage']}'
+ZSH_HIGHLIGHT_STYLES[double-quoted-argument]='fg={palette['sage']}'
+ZSH_HIGHLIGHT_STYLES[dollar-quoted-argument]='fg={palette['sage']}'
+ZSH_HIGHLIGHT_STYLES[dollar-double-quoted-argument]='fg={palette['warning']}'
+ZSH_HIGHLIGHT_STYLES[back-double-quoted-argument]='fg={palette['warning']}'
+ZSH_HIGHLIGHT_STYLES[assign]='fg={palette['blue']}'
+ZSH_HIGHLIGHT_STYLES[redirection]='fg={palette['warning']}'
+ZSH_HIGHLIGHT_STYLES[comment]='fg={palette['textMuted']},italic'
+ZSH_HIGHLIGHT_STYLES[named-fd]='fg={palette['warning']}'
+ZSH_HIGHLIGHT_STYLES[numeric-fd]='fg={palette['warning']}'
+ZSH_HIGHLIGHT_STYLES[arg0]='fg={palette['accent']},bold'
+ZSH_HIGHLIGHT_STYLES[command]='fg={palette['accent']},bold'
+ZSH_HIGHLIGHT_STYLES[builtin]='fg={palette['purple']}'
+ZSH_HIGHLIGHT_STYLES[function]='fg={palette['accent']}'
+ZSH_HIGHLIGHT_STYLES[alias]='fg={palette['accent']}'
+ZSH_HIGHLIGHT_STYLES[hashed-command]='fg={palette['accent']}'
+ZSH_HIGHLIGHT_STYLES[cursor-matchingbracket]='fg={palette['background']},bg={palette['accent']},bold'
+ZSH_HIGHLIGHT_STYLES[bracket-level-1]='fg={palette['accent']}'
+ZSH_HIGHLIGHT_STYLES[bracket-level-2]='fg={palette['blue']}'
+ZSH_HIGHLIGHT_STYLES[bracket-level-3]='fg={palette['purple']}'
+ZSH_HIGHLIGHT_STYLES[bracket-level-4]='fg={palette['cyan']}'
+ZSH_HIGHLIGHT_STYLES[bracket-error]='fg={palette['danger']},bold'
+ZSH_HIGHLIGHT_STYLES[bracket-level-overflow]='fg={palette['danger']},bold'
+ZSH_HIGHLIGHT_STYLES[root]='standout'
+"""
+    atomic_write(GENERATED_DIR / "shell-colors.zsh", shell)
+
+    gtk_colors = f"""/* Generated by cozy-theme. Do not edit directly. */
+@import url("gtk-typography.css");
+@define-color theme_fg_color {palette['text']};
+@define-color theme_text_color {palette['text']};
+@define-color theme_bg_color {palette['background']};
+@define-color theme_base_color {palette['surface']};
+@define-color theme_selected_bg_color {palette['accent']};
+@define-color theme_selected_fg_color {palette['background']};
+@define-color insensitive_bg_color {palette['surface']};
+@define-color insensitive_fg_color {palette['textMuted']};
+@define-color unfocused_selected_bg_color {palette['surfaceHover']};
+@define-color unfocused_selected_fg_color {palette['text']};
+@define-color theme_unfocused_bg_color {palette['background']};
+@define-color theme_unfocused_base_color {palette['background']};
+@define-color theme_unfocused_fg_color {palette['textMuted']};
+@define-color theme_unfocused_text_color {palette['textMuted']};
+@define-color borders {palette['border']};
+@define-color warning_color {palette['warning']};
+@define-color error_color {palette['danger']};
+@define-color success_color {palette['sage']};
+@define-color link_color {palette['blue']};
+@define-color link_visited_color {palette['purple']};
+@define-color accent_color {palette['accent']};
+@define-color accent_bg_color {palette['accent']};
+@define-color accent_fg_color {palette['background']};
+@define-color destructive_color {palette['danger']};
+@define-color destructive_bg_color {palette['danger']};
+@define-color destructive_fg_color {palette['background']};
+@define-color success_bg_color {palette['sage']};
+@define-color success_fg_color {palette['background']};
+@define-color warning_bg_color {palette['warning']};
+@define-color warning_fg_color {palette['background']};
+@define-color error_bg_color {palette['danger']};
+@define-color error_fg_color {palette['background']};
+@define-color window_bg_color {palette['background']};
+@define-color window_fg_color {palette['text']};
+@define-color view_bg_color {palette['background']};
+@define-color view_fg_color {palette['text']};
+@define-color headerbar_bg_color {palette['surface']};
+@define-color headerbar_fg_color {palette['text']};
+@define-color headerbar_border_color {palette['surface']};
+@define-color sidebar_bg_color {palette['surface']};
+@define-color sidebar_fg_color {palette['textMuted']};
+@define-color card_bg_color {palette['surfaceRaised']};
+@define-color card_fg_color {palette['text']};
+@define-color dialog_bg_color {palette['surface']};
+@define-color dialog_fg_color {palette['text']};
+@define-color popover_bg_color {palette['surfaceRaised']};
+@define-color popover_fg_color {palette['text']};
+@define-color shade_color {palette['surface']};
+@define-color scrollbar_outline_color {palette['background']};
+
+window,
+.background {{
+  color: {palette['text']};
+  background-color: {palette['background']};
+}}
+
+headerbar,
+.titlebar,
+toolbar {{
+  color: {palette['text']};
+  background-color: {palette['surface']};
+  background-image: none;
+  border: none;
+  box-shadow: none;
+}}
+
+button {{
+  color: {palette['text']};
+  background-color: {palette['surfaceRaised']};
+  background-image: none;
+  border: 1px solid {palette['border']};
+  border-radius: 8px;
+  box-shadow: none;
+  text-shadow: none;
+}}
+
+button:hover {{
+  background-color: {palette['surfaceHover']};
+  border-color: {palette['accent']};
+}}
+
+button:checked,
+button:active,
+button.suggested-action {{
+  color: {palette['background']};
+  background-color: {palette['accent']};
+  border-color: {palette['accent']};
+}}
+
+button.destructive-action {{
+  color: {palette['background']};
+  background-color: {palette['danger']};
+  border-color: {palette['danger']};
+}}
+
+button:disabled,
+entry:disabled,
+spinbutton:disabled,
+dropdown:disabled {{
+  color: {palette['textMuted']};
+  background-color: {palette['surface']};
+  border-color: {palette['border']};
+  box-shadow: none;
+}}
+
+entry,
+spinbutton,
+textview text,
+searchentry {{
+  color: {palette['text']};
+  background-color: {palette['surface']};
+  border-color: {palette['border']};
+  border-radius: 8px;
+  caret-color: {palette['accent']};
+}}
+
+entry:focus,
+spinbutton:focus,
+searchentry:focus {{
+  border-color: {palette['accent']};
+  box-shadow: 0 0 0 1px {palette['accent']};
+}}
+
+entry placeholder,
+searchentry placeholder {{
+  color: {palette['textMuted']};
+}}
+
+treeview.view,
+iconview,
+list,
+listview,
+columnview,
+gridview {{
+  color: {palette['text']};
+  background-color: {palette['background']};
+}}
+
+/* Thunar's icon/compact views live inside its own standard-view class rather
+ * than a stock GtkIconView node. Keep file canvases on the same opaque base. */
+.view,
+.standard-view,
+.standard-view .view,
+viewport,
+scrolledwindow,
+scrolledwindow > viewport,
+flowbox,
+flowboxchild {{
+  color: {palette['text']};
+  background-color: {palette['background']};
+  border: none;
+  box-shadow: none;
+}}
+
+separator {{
+  min-width: 1px;
+  min-height: 1px;
+  background-color: {palette['border']};
+}}
+
+/* Keep application content as one calm surface. GTK's stock separators are
+ * much brighter than Cozy's palette and create a boxed-in cross through
+ * Thunar between its toolbar, sidebar, file view, and status bar. */
+paned > separator {{
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  box-shadow: none;
+}}
+
+statusbar {{
+  color: {palette['textMuted']};
+  background-color: {palette['surface']};
+  border: none;
+  box-shadow: none;
+}}
+
+frame > border {{
+  border-color: {palette['border']};
+  border-radius: 8px;
+  box-shadow: none;
+}}
+
+notebook > header {{
+  color: {palette['textMuted']};
+  background-color: {palette['surface']};
+  border: none;
+}}
+
+notebook > header > tabs > tab {{
+  color: {palette['textMuted']};
+  background-color: {palette['surface']};
+  border: none;
+  box-shadow: none;
+}}
+
+notebook > header > tabs > tab:hover {{
+  color: {palette['text']};
+  background-color: {palette['surfaceHover']};
+}}
+
+notebook > header > tabs > tab:checked {{
+  color: {palette['text']};
+  background-color: {palette['surfaceRaised']};
+  box-shadow: inset 0 -2px {palette['accent']};
+}}
+
+switch {{
+  color: {palette['textMuted']};
+  background-color: {palette['border']};
+  border: none;
+  border-radius: 999px;
+  box-shadow: none;
+}}
+
+switch:checked {{
+  color: {palette['background']};
+  background-color: {palette['accent']};
+}}
+
+switch slider {{
+  background-color: {palette['text']};
+  border: none;
+  box-shadow: none;
+}}
+
+check,
+radio {{
+  color: {palette['background']};
+  background-color: {palette['surfaceRaised']};
+  border: 1px solid {palette['border']};
+  box-shadow: none;
+}}
+
+check:checked,
+radio:checked {{
+  color: {palette['background']};
+  background-color: {palette['accent']};
+  border-color: {palette['accent']};
+}}
+
+scale trough,
+progressbar trough,
+levelbar trough {{
+  min-height: 4px;
+  min-width: 4px;
+  background-color: {palette['surfaceRaised']};
+  border: none;
+  border-radius: 999px;
+}}
+
+scale slider {{
+  min-width: 14px;
+  min-height: 14px;
+  background-color: {palette['text']};
+  border: 2px solid {palette['accent']};
+  border-radius: 999px;
+  box-shadow: none;
+}}
+
+dialog,
+messagedialog,
+window.dialog {{
+  color: {palette['text']};
+  background-color: {palette['surface']};
+}}
+
+infobar {{
+  color: {palette['text']};
+  background-color: {palette['surfaceRaised']};
+  border: none;
+}}
+
+row:hover {{
+  background-color: {palette['surfaceHover']};
+}}
+
+treeview.view:selected,
+iconview:selected,
+list row:selected,
+listview row:selected,
+columnview row:selected,
+gridview child:selected {{
+  color: {palette['background']};
+  background-color: {palette['accent']};
+}}
+
+/* Thunar deliberately makes selected cells in its custom standard view
+ * transparent. With a generated palette that also lets GTK's highlight icon
+ * effect recolor folders to the dark selection foreground, making a group of
+ * selected files appear to vanish. Preserve icon colors and use a restrained
+ * raised tile with an accent outline instead. */
+.standard-view .view:selected,
+.standard-view iconview:selected,
+.standard-view treeview.view:selected {{
+  color: {palette['text']};
+  background-color: {palette['surfaceRaised']};
+  outline: 1px solid {palette['accent']};
+  outline-offset: -1px;
+  -gtk-icon-effect: none;
+}}
+
+.standard-view .view:selected:backdrop,
+.standard-view iconview:selected:backdrop,
+.standard-view treeview.view:selected:backdrop {{
+  color: {palette['textMuted']};
+  background-color: {palette['surfaceHover']};
+  outline-color: {palette['border']};
+  -gtk-icon-effect: none;
+}}
+
+.sidebar,
+.navigation-sidebar,
+placessidebar,
+stacksidebar {{
+  color: {palette['textMuted']};
+  background-color: {palette['surface']};
+  border: none;
+  box-shadow: none;
+}}
+
+.sidebar row:selected,
+.navigation-sidebar row:selected,
+placessidebar row:selected {{
+  color: {palette['text']};
+  background-color: {palette['surfaceHover']};
+}}
+
+popover,
+popover contents,
+menu,
+.menu {{
+  color: {palette['text']};
+  background-color: {palette['surfaceRaised']};
+  border-color: {palette['border']};
+  border-radius: 10px;
+}}
+
+menubar,
+menubar > menuitem {{
+  color: {palette['text']};
+  background-color: {palette['surface']};
+}}
+
+menubar > menuitem:hover {{
+  color: {palette['text']};
+  background-color: {palette['surfaceHover']};
+}}
+
+menuitem:disabled {{
+  color: {palette['textMuted']};
+}}
+
+menuitem:hover,
+modelbutton:hover {{
+  background-color: {palette['surfaceHover']};
+}}
+
+tooltip,
+tooltip.background {{
+  color: {palette['text']};
+  background-color: {palette['surfaceRaised']};
+  border: 1px solid {palette['border']};
+  border-radius: 8px;
+}}
+
+scrollbar slider {{
+  min-width: 6px;
+  min-height: 6px;
+  background-color: {palette['border']};
+  border-radius: 999px;
+}}
+
+scrollbar slider:hover {{
+  background-color: {palette['accent']};
+}}
+
+progressbar progress,
+levelbar block.filled,
+scale highlight {{
+  background-color: {palette['accent']};
+  border-color: {palette['accent']};
+}}
+
+selection {{
+  color: {palette['background']};
+  background-color: {palette['accent']};
+}}
+"""
+    atomic_write(GENERATED_DIR / "gtk3-colors.css", gtk_colors)
+    atomic_write(GENERATED_DIR / "gtk4-colors.css", gtk_colors)
+
+    # Breeze keeps the base color for its folder family in a compact SVG
+    # stylesheet. Override only those icons and inherit the rest of Breeze
+    # Dark, so folders follow Cozy's active accent without forking an icon set.
+    breeze_places = Path("/usr/share/icons/breeze-dark/places")
+    cozy_icons = GENERATED_DIR / "icons" / "Cozy"
+    folder_names = (
+        "folder.svg",
+        "folder-open.svg",
+        "folder-desktop.svg",
+        "folder-documents.svg",
+        "folder-download.svg",
+        "folder-downloads.svg",
+        "folder-music.svg",
+        "folder-pictures.svg",
+        "folder-public.svg",
+        "folder-publicshare.svg",
+        "folder-templates.svg",
+        "folder-videos.svg",
+    )
+    icon_sizes = (
+        sorted(
+            (entry.name for entry in breeze_places.iterdir() if entry.is_dir() and entry.name.isdigit()),
+            key=int,
+        )
+        if breeze_places.is_dir()
+        else []
+    )
+    icon_index = [
+        "[Icon Theme]",
+        "Name=Cozy",
+        "Comment=Palette-aware Cozy folder icons with Breeze Dark fallback",
+        "Inherits=breeze-dark,hicolor",
+        f"Directories={','.join(f'places/{size}' for size in icon_sizes)}",
+        "",
+    ]
+    for size in icon_sizes:
+        icon_index.extend(
+            (
+                f"[places/{size}]",
+                f"Size={size}",
+                "Context=Places",
+                "Type=Fixed",
+                "",
+            )
+        )
+        for name in folder_names:
+            source = breeze_places / size / name
+            if not source.is_file():
+                continue
+            svg = source.read_text(encoding="utf-8")
+            svg = re.sub(r"#3daee9", palette["accent"], svg, flags=re.IGNORECASE)
+            atomic_write(cozy_icons / "places" / size / name, svg)
+    atomic_write(cozy_icons / "index.theme", "\n".join(icon_index))
+
+    yazi_dir = GENERATED_DIR / "yazi"
+    yazi_dir.mkdir(parents=True, exist_ok=True)
+    yazi_source = PROJECT_ROOT / "config" / "yazi"
+    replacements = {
+        "#171416": palette["background"],
+        "#2b2528": palette["surface"],
+        "#3a3235": palette["surfaceRaised"],
+        "#4a4042": palette["surfaceHover"],
+        "#5f5150": palette["border"],
+        "#665b5c": palette["border"],
+        "#f3e9dc": palette["text"],
+        "#b9aaa0": palette["textMuted"],
+        "#d08b68": palette["accent"],
+        "#9caf88": palette["sage"],
+        "#d47772": palette["danger"],
+        "#d6aa72": palette["warning"],
+        "#86a4b6": palette["blue"],
+        "#b08aa3": palette["purple"],
+        "#83aaa4": palette["cyan"],
+    }
+    theme_template = (yazi_source / "theme.toml").read_text(encoding="utf-8")
+    for original, replacement in replacements.items():
+        theme_template = theme_template.replace(original, replacement)
+    atomic_write(yazi_dir / "theme.toml", theme_template)
+    for filename in ("yazi.toml", "keymap.toml"):
+        atomic_write(
+            yazi_dir / filename,
+            (yazi_source / filename).read_text(encoding="utf-8"),
+        )
+
+    refresh_clients(palette)
+
+
+def refresh_clients(current_palette: dict[str, str]) -> None:
+    if os.environ.get("COZY_THEME_NO_RELOAD") == "1":
+        return
+    if shutil.which("tmux"):
+        subprocess.run(
+            ["tmux", "source-file", str(GENERATED_DIR / "tmux-colors.conf")],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    if shutil.which("pkill"):
+        subprocess.run(
+            ["pkill", "-USR1", "-x", "kitty"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    icon_theme = GENERATED_DIR / "icons" / "Cozy"
+    if shutil.which("gtk-update-icon-cache") and icon_theme.is_dir():
+        subprocess.run(
+            ["gtk-update-icon-cache", "--force", "--quiet", str(icon_theme)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    if shutil.which("gsettings"):
+        settings = (
+            ("color-scheme", "prefer-dark"),
+            # The toggle invalidates GTK's icon cache after regenerated Cozy
+            # folder SVGs; all non-folder icons inherit from Breeze Dark.
+            ("icon-theme", "breeze-dark"),
+            ("icon-theme", "Cozy"),
+            ("font-name", "Fira Sans 10"),
+            # Toggling the named theme asks running GTK 3 applications to
+            # reload their user CSS after a Cozy palette change.
+            ("gtk-theme", "Adwaita"),
+            ("gtk-theme", "Adwaita-dark"),
+        )
+        for key, value in settings:
+            subprocess.run(
+                ["gsettings", "set", "org.gnome.desktop.interface", key, value],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+    # hyprctl can discover the active user instance even when a launcher does
+    # not propagate HYPRLAND_INSTANCE_SIGNATURE (for example Quickshell or an
+    # installer terminal), so let the command itself report an unavailable
+    # compositor instead of skipping the refresh.
+    if shutil.which("hyprctl"):
+        lua_update = (
+            "hl.config({ general = { col = { active_border = { colors = { "
+            f"\"rgba({current_palette['accent'][1:]}ee)\", "
+            f"\"rgba({current_palette['sage'][1:]}dd)\""
+            " }, angle = 45 }, "
+            f"inactive_border = \"rgba({current_palette['border'][1:]}88)\""
+            " } } })"
+        )
+        subprocess.run(
+            ["hyprctl", "eval", lua_update],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+
+
+def primary_monitor() -> str:
+    primary = os.environ.get("COZY_PRIMARY_MONITOR", "")
+    if not primary and HOST_ENV.is_file():
+        for line in HOST_ENV.read_text(encoding="utf-8").splitlines():
+            if line.startswith("COZY_PRIMARY_MONITOR="):
+                primary = line.split("=", 1)[1].strip().strip("\"'")
+                break
+    return primary
+
+
+def selected_wallpaper() -> Path | None:
+    wallpapers = read_json(WALLPAPER_STATE, {})
+    if not isinstance(wallpapers, dict) or not wallpapers:
+        return None
+    primary = primary_monitor()
+    value = wallpapers.get(primary) if primary else None
+    if not value:
+        value = next((item for item in wallpapers.values() if isinstance(item, str)), None)
+    return Path(value) if isinstance(value, str) else None
+
+
+def activate_from_state(state: dict[str, object]) -> dict[str, object]:
+    if state["mode"] == "automatic":
+        generated = state.get("generated")
+        if isinstance(generated, dict):
+            return apply_theme(validate_theme(generated, "generated theme"), state, "automatic")
+        wallpaper = selected_wallpaper()
+        if wallpaper:
+            generated_theme = generate_theme(wallpaper)
+            state["generated"] = generated_theme
+            save_state(state)
+            return apply_theme(generated_theme, state, "automatic")
+    themes = discover_themes()
+    selected = str(state.get("selectedTheme", DEFAULT_THEME))
+    theme = themes.get(selected) or themes.get(DEFAULT_THEME)
+    if not theme:
+        raise ThemeError("The Cozy Evening fallback theme is missing")
+    return apply_theme(theme, state, "manual")
+
+
+def activate_style_from_state(state: dict[str, object]) -> dict[str, object]:
+    styles = discover_styles()
+    selected = str(state.get("selectedStyle", DEFAULT_STYLE))
+    style = styles.get(selected) or styles.get(DEFAULT_STYLE)
+    if not style:
+        raise ThemeError("The Cozy interface-style fallback is missing")
+    if selected not in styles:
+        state["selectedStyle"] = DEFAULT_STYLE
+        save_state(state)
+    return apply_style(style)
+
+
+def output(value: object) -> None:
+    print(json.dumps(value, separators=(",", ":")))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="cozy-theme")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers.add_parser("list")
+    subparsers.add_parser("style-list")
+    subparsers.add_parser("status")
+    subparsers.add_parser("apply")
+    mode_parser = subparsers.add_parser("mode")
+    mode_parser.add_argument("mode", choices=("manual", "automatic"))
+    set_parser = subparsers.add_parser("set")
+    set_parser.add_argument("theme_id")
+    style_parser = subparsers.add_parser("style")
+    style_parser.add_argument("style_id")
+    style_import_parser = subparsers.add_parser("style-import")
+    style_import_parser.add_argument("path")
+    style_export_parser = subparsers.add_parser("style-export")
+    style_export_parser.add_argument("path")
+    regenerate_parser = subparsers.add_parser("regenerate")
+    regenerate_parser.add_argument("image", nargs="?")
+    changed_parser = subparsers.add_parser("wallpaper-changed")
+    changed_parser.add_argument("monitor")
+    changed_parser.add_argument("image")
+    override_parser = subparsers.add_parser("override")
+    override_parser.add_argument("role", choices=ROLES + OPTIONAL_ROLES)
+    override_parser.add_argument("color")
+    clear_override_parser = subparsers.add_parser("clear-override")
+    clear_override_parser.add_argument("role", choices=ROLES + OPTIONAL_ROLES)
+    subparsers.add_parser("clear-overrides")
+    export_parser = subparsers.add_parser("export")
+    export_parser.add_argument("path")
+    import_parser = subparsers.add_parser("import")
+    import_parser.add_argument("path")
+    args = parser.parse_args()
+
+    state = load_state()
+    if args.command == "list":
+        output(list(discover_themes().values()))
+    elif args.command == "style-list":
+        styles = discover_styles().values()
+        output(sorted(styles, key=lambda item: (item["id"] != DEFAULT_STYLE, str(item["name"]))))
+    elif args.command == "status":
+        if not ACTIVE_FILE.is_file():
+            activate_from_state(state)
+        if not ACTIVE_STYLE_FILE.is_file():
+            activate_style_from_state(state)
+        output({"state": state, "active": read_json(ACTIVE_FILE), "style": read_json(ACTIVE_STYLE_FILE)})
+    elif args.command == "apply":
+        active = activate_from_state(state)
+        activate_style_from_state(state)
+        output(active)
+    elif args.command == "mode":
+        state["mode"] = args.mode
+        if args.mode == "automatic":
+            wallpaper = selected_wallpaper()
+            if not wallpaper:
+                raise ThemeError("Select a wallpaper before enabling automatic themes")
+            state["generated"] = generate_theme(wallpaper)
+        save_state(state)
+        output(activate_from_state(state))
+    elif args.command == "set":
+        themes = discover_themes()
+        if args.theme_id not in themes:
+            raise ThemeError(f"Unknown theme: {args.theme_id}")
+        state["mode"] = "manual"
+        state["selectedTheme"] = args.theme_id
+        save_state(state)
+        output(apply_theme(themes[args.theme_id], state, "manual"))
+    elif args.command == "style":
+        styles = discover_styles()
+        if args.style_id not in styles:
+            raise ThemeError(f"Unknown interface style: {args.style_id}")
+        state["selectedStyle"] = args.style_id
+        save_state(state)
+        output(apply_style(styles[args.style_id]))
+    elif args.command == "style-import":
+        source_path = Path(args.path).expanduser()
+        style = validate_style(read_json(source_path), str(source_path))
+        destination = USER_STYLE_DIR / f"{style['id']}.json"
+        write_json(destination, style)
+        output(style)
+    elif args.command == "style-export":
+        active_style = read_json(ACTIVE_STYLE_FILE) if ACTIVE_STYLE_FILE.is_file() else activate_style_from_state(state)
+        exported_style = validate_style(active_style, "active interface style")
+        destination = Path(args.path).expanduser()
+        write_json(destination, exported_style)
+        output({"exported": str(destination)})
+    elif args.command == "regenerate":
+        image = Path(args.image).expanduser() if args.image else selected_wallpaper()
+        if not image:
+            raise ThemeError("No wallpaper is selected")
+        state["generated"] = generate_theme(image)
+        state["mode"] = "automatic"
+        save_state(state)
+        output(apply_theme(state["generated"], state, "automatic"))  # type: ignore[arg-type]
+    elif args.command == "wallpaper-changed":
+        if state["mode"] == "automatic":
+            primary = primary_monitor()
+            if not primary or args.monitor == primary:
+                state["generated"] = generate_theme(Path(args.image))
+                save_state(state)
+                apply_theme(state["generated"], state, "automatic")  # type: ignore[arg-type]
+        output({"mode": state["mode"]})
+    elif args.command == "override":
+        if not HEX_COLOR.fullmatch(args.color):
+            raise ThemeError("Override colors must use #RRGGBB")
+        overrides = dict(state.get("overrides", {}))
+        overrides[args.role] = args.color.lower()
+        state["overrides"] = overrides
+        save_state(state)
+        output(activate_from_state(state))
+    elif args.command == "clear-override":
+        overrides = dict(state.get("overrides", {}))
+        overrides.pop(args.role, None)
+        state["overrides"] = overrides
+        save_state(state)
+        output(activate_from_state(state))
+    elif args.command == "clear-overrides":
+        state["overrides"] = {}
+        save_state(state)
+        output(activate_from_state(state))
+    elif args.command == "export":
+        active = read_json(ACTIVE_FILE) if ACTIVE_FILE.is_file() else activate_from_state(state)
+        exported = {
+            "id": re.sub(r"[^a-z0-9-]+", "-", str(active["name"]).lower()).strip("-")[:48],
+            "name": active["name"],
+            "description": active.get("description", "Exported Cozy theme"),
+            "palette": active["palette"],
+        }
+        write_json(Path(args.path).expanduser(), exported)
+        output({"exported": str(Path(args.path).expanduser())})
+    elif args.command == "import":
+        source_path = Path(args.path).expanduser()
+        theme = validate_theme(read_json(source_path), str(source_path))
+        destination = USER_THEME_DIR / f"{theme['id']}.json"
+        write_json(destination, theme)
+        output(theme)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except ThemeError as error:
+        print(f"cozy-theme: {error}", file=sys.stderr)
+        raise SystemExit(2)

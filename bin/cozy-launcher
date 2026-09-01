@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import operator
+import urllib.parse
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+
+HOME = Path.home()
+STATE_ROOT = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state"))
+STATE_FILE = STATE_ROOT / "cozy-desktop" / "launcher.json"
+MAX_ENTRIES = 256
+MAX_RECENT_FILES = 20
+VALID_SETTINGS_PAGES = {
+    "overview", "appearance", "audio", "connectivity", "input", "keyboard",
+    "displays", "applications", "power", "notifications", "gaming", "backup",
+    "system",
+}
+
+
+class LauncherError(RuntimeError):
+    pass
+
+
+def executable_path(command: str) -> str:
+    candidate = Path(command).expanduser()
+    if candidate.is_absolute() or "/" in command:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+        raise LauncherError(f"{candidate.name or command} is not available anymore.")
+    resolved = shutil.which(command)
+    if resolved:
+        return resolved
+    raise LauncherError(f"{command} is not installed or is no longer available.")
+
+
+def desktop_entry_path(application_id: str) -> Path | None:
+    identifier = application_id.removesuffix(".desktop")
+    data_home = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share"))
+    data_dirs = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
+    for data_root in [data_home, *(Path(value) for value in data_dirs if value)]:
+        applications = data_root / "applications"
+        for name in (application_id, f"{identifier}.desktop"):
+            candidate = applications / name
+            if candidate.is_file():
+                return candidate
+        if applications.is_dir():
+            try:
+                for candidate in applications.rglob("*.desktop"):
+                    relative_id = str(candidate.relative_to(applications)).replace("/", "-")
+                    if relative_id.removesuffix(".desktop") == identifier:
+                        return candidate
+            except OSError:
+                continue
+    return None
+
+
+def concise_failure(label: str, result: subprocess.CompletedProcess[str]) -> str:
+    output = (result.stderr or result.stdout or "").strip()
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    reason = lines[-1] if lines else "the command returned an error"
+    if len(reason) > 180:
+        reason = reason[:177].rstrip() + "…"
+    return f"Could not open {label}: {reason}"
+
+
+def run_launch(command: list[str], label: str, detached: bool = False) -> None:
+    if not command:
+        raise LauncherError(f"Could not open {label}: no command was provided.")
+    try:
+        command = [executable_path(command[0]), *command[1:]]
+    except LauncherError as error:
+        raise LauncherError(f"Could not open {label}: {error}") from error
+    if detached:
+        try:
+            subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError as error:
+            raise LauncherError(f"Could not start {label}: {error.strerror or error}") from error
+        return
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=15, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise LauncherError(f"{label} did not respond in time.") from error
+    except OSError as error:
+        raise LauncherError(f"Could not start {label}: {error.strerror or error}") from error
+    if result.returncode != 0:
+        raise LauncherError(concise_failure(label, result))
+
+
+def execute(kind: str, values: list[str], detached: bool = False) -> None:
+    if kind == "application":
+        if len(values) != 1:
+            raise LauncherError("The application launch request was incomplete.")
+        application_id = values[0].strip()
+        if not application_id or desktop_entry_path(application_id) is None:
+            raise LauncherError("That application is no longer installed.")
+        # GUI desktop entries are not required to make their launcher process
+        # short-lived. Firefox, for example, is not D-Bus activated and can
+        # keep gtk-launch attached while its window is running. Detach app
+        # activation after validating the desktop entry so the shell can clear
+        # its Opening state as soon as the request is handed off.
+        run_launch(["gtk-launch", application_id], "that application", detached=True)
+    elif kind == "setting":
+        if len(values) != 1 or values[0] not in VALID_SETTINGS_PAGES:
+            raise LauncherError("That Settings page is no longer available.")
+        run_launch([str(Path(__file__).with_name("cozy")), "settings", values[0]], "Cozy Settings")
+    elif kind == "file":
+        if len(values) != 1:
+            raise LauncherError("The recent-file request was incomplete.")
+        parsed = urllib.parse.urlparse(values[0])
+        path = Path(urllib.parse.unquote(parsed.path)) if parsed.scheme == "file" else None
+        if path is None or not path.is_file():
+            raise LauncherError("That recent file was moved or deleted.")
+        run_launch(["xdg-open", values[0]], path.name)
+    elif kind == "copy":
+        if len(values) != 1:
+            raise LauncherError("The calculator result was unavailable.")
+        run_launch(["wl-copy", values[0]], "the calculator result")
+    else:
+        if len(values) < 2:
+            raise LauncherError("The launcher action was incomplete.")
+        label, command = values[0], values[1:]
+        if command and command[0] == "--":
+            command = command[1:]
+        run_launch(command, label, detached)
+
+
+def recent_roots() -> list[Path]:
+    names = ("Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos")
+    paths = [HOME / name for name in names]
+    user_dirs = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "user-dirs.dirs"
+    try:
+        for line in user_dirs.read_text(encoding="utf-8").splitlines():
+            if not line.startswith("XDG_") or "=" not in line:
+                continue
+            value = line.split("=", 1)[1].strip().strip('"').replace("$HOME", str(HOME))
+            candidate = Path(value)
+            if candidate != HOME:
+                paths.append(candidate)
+    except OSError:
+        pass
+    return list(dict.fromkeys(path.resolve() for path in paths if path.is_dir()))
+
+
+def recent_files(limit: int) -> list[dict[str, object]]:
+    xbel = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share")) / "recently-used.xbel"
+    roots = recent_roots()
+    if not roots or not xbel.is_file():
+        return []
+    try:
+        tree = ET.parse(xbel)
+    except (OSError, ET.ParseError):
+        return []
+    values: list[dict[str, object]] = []
+    for bookmark in tree.getroot().findall("{*}bookmark"):
+        uri = bookmark.get("href", "")
+        parsed = urllib.parse.urlparse(uri)
+        if parsed.scheme != "file":
+            continue
+        path = Path(urllib.parse.unquote(parsed.path))
+        try:
+            resolved = path.resolve(strict=True)
+        except OSError:
+            continue
+        if not resolved.is_file() or any(part.startswith(".") for part in resolved.parts[1:]):
+            continue
+        if not any(resolved.is_relative_to(root) for root in roots):
+            continue
+        modified = bookmark.get("modified", "")
+        values.append({
+            "name": resolved.name,
+            "path": str(resolved),
+            "uri": resolved.as_uri(),
+            "folder": resolved.parent.name,
+            "modified": modified,
+        })
+    values.sort(key=lambda item: str(item["modified"]), reverse=True)
+    return values[:limit]
+
+
+OPERATORS = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+    ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod, ast.Pow: operator.pow,
+    ast.UAdd: operator.pos, ast.USub: operator.neg,
+}
+
+
+def calculate(expression: str) -> dict[str, object]:
+    source = expression.strip()
+    if source.startswith("="):
+        source = source[1:].strip()
+    if not source or len(source) > 80 or not any(character.isdigit() for character in source):
+        return {"valid": False}
+    try:
+        tree = ast.parse(source, mode="eval")
+    except SyntaxError:
+        return {"valid": False}
+
+    def evaluate(node: ast.AST, depth: int = 0) -> float | int:
+        if depth > 12:
+            raise ValueError
+        if isinstance(node, ast.Expression):
+            return evaluate(node.body, depth + 1)
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+            value = node.value
+        elif isinstance(node, ast.UnaryOp) and type(node.op) in OPERATORS:
+            value = OPERATORS[type(node.op)](evaluate(node.operand, depth + 1))
+        elif isinstance(node, ast.BinOp) and type(node.op) in OPERATORS:
+            left = evaluate(node.left, depth + 1)
+            right = evaluate(node.right, depth + 1)
+            if isinstance(node.op, ast.Pow) and abs(right) > 10:
+                raise ValueError
+            value = OPERATORS[type(node.op)](left, right)
+        else:
+            raise ValueError
+        if not isinstance(value, (int, float)) or abs(value) > 1e15:
+            raise ValueError
+        return value
+
+    try:
+        value = evaluate(tree)
+    except (ArithmeticError, TypeError, ValueError):
+        return {"valid": False}
+    result = f"{value:.12g}" if isinstance(value, float) else str(value)
+    return {"valid": True, "expression": source, "result": result}
+
+
+def default_state() -> dict[str, object]:
+    return {"version": 1, "applications": {}}
+
+
+def read_state() -> dict[str, object]:
+    try:
+        value = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return default_state()
+    if not isinstance(value, dict) or not isinstance(value.get("applications"), dict):
+        return default_state()
+    return value
+
+
+def write_state(value: dict[str, object]) -> None:
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(prefix="launcher.", dir=STATE_FILE.parent)
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(value, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, STATE_FILE)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def record(application_id: str) -> dict[str, object]:
+    state = read_state()
+    applications = state["applications"]
+    assert isinstance(applications, dict)
+    current = applications.get(application_id, {})
+    if not isinstance(current, dict):
+        current = {}
+    try:
+        previous_count = max(0, int(current.get("count", 0)))
+    except (TypeError, ValueError):
+        previous_count = 0
+    applications[application_id] = {
+        "count": previous_count + 1,
+        "last_used": int(time.time()),
+    }
+    if len(applications) > MAX_ENTRIES:
+        newest = sorted(
+            applications.items(),
+            key=lambda item: int(item[1].get("last_used", 0)) if isinstance(item[1], dict) else 0,
+            reverse=True,
+        )[:MAX_ENTRIES]
+        state["applications"] = dict(newest)
+    write_state(state)
+    return state
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Manage Cozy launcher usage history")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status")
+    record_parser = commands.add_parser("record")
+    record_parser.add_argument("application_id")
+    commands.add_parser("clear")
+    recent_parser = commands.add_parser("recent")
+    recent_parser.add_argument("--limit", type=int, default=MAX_RECENT_FILES)
+    calculate_parser = commands.add_parser("calculate")
+    calculate_parser.add_argument("expression")
+    execute_parser = commands.add_parser("execute")
+    execute_parser.add_argument("--detach", action="store_true")
+    execute_parser.add_argument(
+        "kind", choices=("application", "setting", "file", "copy", "command")
+    )
+    execute_parser.add_argument("values", nargs=argparse.REMAINDER)
+    arguments = parser.parse_args()
+
+    if arguments.command == "record":
+        if not arguments.application_id.strip() or len(arguments.application_id) > 512:
+            parser.error("application_id must be between 1 and 512 characters")
+        print(json.dumps(record(arguments.application_id)))
+    elif arguments.command == "clear":
+        state = default_state()
+        write_state(state)
+        print(json.dumps(state))
+    elif arguments.command == "recent":
+        print(json.dumps({"files": recent_files(max(1, min(MAX_RECENT_FILES, arguments.limit)))}))
+    elif arguments.command == "calculate":
+        print(json.dumps(calculate(arguments.expression)))
+    elif arguments.command == "execute":
+        execute(arguments.kind, arguments.values, arguments.detach)
+    else:
+        print(json.dumps(read_state()))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except LauncherError as error:
+        print(f"cozy-launcher: {error}", file=sys.stderr)
+        raise SystemExit(2)

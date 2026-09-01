@@ -1,0 +1,10 @@
+# Reproducible Cozy core developer workstation packages.
+base-devel
+git
+github-cli
+lazygit
+shellcheck
+shfmt
+stylua
+python-uv
+tree-sitter-cli

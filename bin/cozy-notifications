@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+readonly CONFIG_ROOT="${XDG_CONFIG_HOME:-${HOME}/.config}"
+readonly STATE_DIR="${CONFIG_ROOT}/cozy"
+readonly STATE_FILE="${STATE_DIR}/notifications.json"
+readonly LOCK_FILE="${STATE_DIR}/notifications.lock"
+
+ensure_state() {
+  mkdir -p -- "${STATE_DIR}"
+  if [[ ! -s "${STATE_FILE}" ]] || ! jq -e 'type == "object"' "${STATE_FILE}" >/dev/null 2>&1; then
+    printf '{"version":2,"quiet":false,"history":[],"settings":{"max_history":80,"retention_days":7}}\n' > "${STATE_FILE}"
+    return
+  fi
+  local normalized
+  normalized="$(jq '
+    .version = 2
+    | .quiet = (.quiet == true)
+    | .history = (if (.history | type) == "array" then .history else [] end)
+    | .settings = (if (.settings | type) == "object" then .settings else {} end)
+    | .settings.max_history = (.settings.max_history // 80)
+    | .settings.retention_days = (.settings.retention_days // 7)
+  ' "${STATE_FILE}")"
+  write_state "${normalized}"
+}
+
+write_state() {
+  local json="$1" temporary
+  temporary="$(mktemp "${STATE_DIR}/notifications.XXXXXX")"
+  printf '%s\n' "${json}" > "${temporary}"
+  mv -- "${temporary}" "${STATE_FILE}"
+}
+
+read_quiet() {
+  jq -r 'if .quiet == true then "on" else "off" end' "${STATE_FILE}"
+}
+
+write_quiet() {
+  local enabled="$1" state
+  state="$(jq --argjson enabled "${enabled}" '.quiet = $enabled' "${STATE_FILE}")"
+  write_state "${state}"
+}
+
+read_history() {
+  jq '{version, history, settings}' "${STATE_FILE}"
+}
+
+replace_history() {
+  local payload="$1" state
+  if [[ "${payload}" == "-" ]]; then
+    IFS= read -r payload
+  fi
+  if ! jq -e 'type == "array"' <<<"${payload}" >/dev/null; then
+    printf 'History payload must be a JSON array.\n' >&2
+    exit 2
+  fi
+  state="$(jq --argjson history "${payload}" '.history = $history[:.settings.max_history]' "${STATE_FILE}")"
+  write_state "${state}"
+}
+
+configure_history() {
+  local max_history retention_days state
+  max_history="$(jq -r '.settings.max_history' "${STATE_FILE}")"
+  retention_days="$(jq -r '.settings.retention_days' "${STATE_FILE}")"
+  shift
+  while (($#)); do
+    case "$1" in
+      --max-history) max_history="${2:-}"; shift ;;
+      --retention-days) retention_days="${2:-}"; shift ;;
+      *) printf 'Unknown notification setting: %s\n' "$1" >&2; exit 2 ;;
+    esac
+    shift
+  done
+  [[ "${max_history}" =~ ^[0-9]+$ && "${max_history}" -ge 1 && "${max_history}" -le 500 ]] || {
+    printf 'History limit must be between 1 and 500.\n' >&2; exit 2;
+  }
+  [[ "${retention_days}" =~ ^[0-9]+$ && "${retention_days}" -ge 1 && "${retention_days}" -le 365 ]] || {
+    printf 'Retention must be between 1 and 365 days.\n' >&2; exit 2;
+  }
+  state="$(jq --argjson maximum "${max_history}" --argjson days "${retention_days}" '
+    .settings.max_history = $maximum
+    | .settings.retention_days = $days
+    | .history = .history[:$maximum]
+  ' "${STATE_FILE}")"
+  write_state "${state}"
+  jq '{settings, history_items: (.history | length)}' "${STATE_FILE}"
+}
+
+mkdir -p -- "${STATE_DIR}"
+exec 9>"${LOCK_FILE}"
+flock 9
+ensure_state
+
+case "${1:-}" in
+  get)
+    read_quiet
+    ;;
+  set)
+    case "${2:-}" in
+      on|true|1) write_quiet true; printf 'on\n' ;;
+      off|false|0) write_quiet false; printf 'off\n' ;;
+      *) printf 'Expected on or off.\n' >&2; exit 2 ;;
+    esac
+    ;;
+  toggle)
+    if [[ "$(read_quiet)" == "on" ]]; then
+      write_quiet false
+      printf 'off\n'
+    else
+      write_quiet true
+      printf 'on\n'
+    fi
+    ;;
+  history)
+    case "${2:-get}" in
+      get) read_history ;;
+      replace) replace_history "${3:-[]}"; read_history ;;
+      clear) replace_history '[]'; read_history ;;
+      *) printf 'Usage: cozy-notifications history <get|replace JSON|clear>\n' >&2; exit 2 ;;
+    esac
+    ;;
+  status)
+    jq '{quiet, settings, history_items: (.history | length), unread: ([.history[] | select(.unread == true)] | length)}' "${STATE_FILE}"
+    ;;
+  configure)
+    configure_history "$@"
+    ;;
+  -h|--help)
+    printf 'Usage: cozy-notifications <get|set on|set off|toggle|status|configure [--max-history N] [--retention-days N]|history get|history replace JSON|history clear>\n'
+    ;;
+  *)
+    printf 'Usage: cozy-notifications <get|set on|set off|toggle|status|configure [--max-history N] [--retention-days N]|history get|history replace JSON|history clear>\n' >&2
+    exit 2
+    ;;
+esac

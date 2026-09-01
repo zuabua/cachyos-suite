@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import secrets
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from cozy_ipc import IpcError, hypr_json, hypr_reload
+
+
+STATE_ROOT = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / f"cozy-display-{os.getuid()}"
+PENDING = STATE_ROOT / "pending.json"
+ORIGINAL_HOST = STATE_ROOT / "original-host.env"
+HOST_LINK = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "cozy/host.env"
+SCALES = {1.0, 1.25, 1.5, 1.75, 2.0}
+
+
+class DisplayError(RuntimeError):
+    pass
+
+
+def monitor_data() -> list[dict[str, object]]:
+    try:
+        value = hypr_json("monitors", expected_type=list)
+    except IpcError as error:
+        raise DisplayError("Could not read connected displays") from error
+    assert isinstance(value, list)
+    return [item for item in value if isinstance(item, dict) and item.get("name")]
+
+
+def atomic_json(path: Path, value: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temporary = path.with_suffix(f".{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(value, separators=(",", ":")) + "\n", encoding="utf-8")
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, path)
+
+
+def atomic_bytes(path: Path, value: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temporary = path.with_suffix(f".{os.getpid()}.tmp")
+    temporary.write_bytes(value)
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, path)
+
+
+def position_layout(primary: dict[str, object], secondary: dict[str, object] | None,
+                    primary_scale: float, secondary_scale: float, placement: str) -> dict[str, str]:
+    positions = {str(primary["name"]): "0x0"}
+    if secondary is None:
+        return positions
+    pw = round(float(primary.get("width", 0)) / primary_scale)
+    ph = round(float(primary.get("height", 0)) / primary_scale)
+    sw = round(float(secondary.get("width", 0)) / secondary_scale)
+    sh = round(float(secondary.get("height", 0)) / secondary_scale)
+    secondary_name = str(secondary["name"])
+    positions[secondary_name] = {
+        "right": f"{pw}x0", "left": f"-{sw}x0",
+        "below": f"0x{ph}", "above": f"0x-{sh}",
+    }[placement]
+    return positions
+
+
+def reload_config() -> None:
+    try:
+        hypr_reload(config_only=True)
+    except IpcError as error:
+        raise DisplayError("Hyprland could not reload the display preview") from error
+
+
+def save_desired(value: dict[str, object]) -> None:
+    setup = Path(__file__).resolve().with_name("cozy-setup")
+    subprocess.run([
+        str(setup), "save-display", "--primary", str(value["primary"]),
+        "--secondary", str(value["secondary"]),
+        "--primary-position", str(value["primary_position"]),
+        "--secondary-position", str(value["secondary_position"]),
+        "--primary-scale", str(value["primary_scale"]),
+        "--secondary-scale", str(value["secondary_scale"]),
+    ], check=True, stdout=subprocess.DEVNULL)
+
+
+def restore_original() -> None:
+    if ORIGINAL_HOST.is_file():
+        try:
+            host = HOST_LINK.resolve(strict=True)
+        except OSError as error:
+            raise DisplayError(f"Could not locate the host display configuration: {error}") from error
+        atomic_bytes(host, ORIGINAL_HOST.read_bytes())
+    PENDING.unlink(missing_ok=True)
+    ORIGINAL_HOST.unlink(missing_ok=True)
+    reload_config()
+
+
+def read_pending(token: str | None = None) -> dict[str, object]:
+    try:
+        value = json.loads(PENDING.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise DisplayError("There is no display preview to keep or revert") from error
+    if token is not None and value.get("token") != token:
+        raise DisplayError("That display preview has expired")
+    return value
+
+
+def command_preview(args: argparse.Namespace) -> None:
+    if args.primary_scale not in SCALES or args.secondary_scale not in SCALES:
+        raise DisplayError("Scale must be one of 1, 1.25, 1.5, 1.75, or 2")
+    monitors = monitor_data()
+    by_name = {str(item["name"]): item for item in monitors}
+    if args.primary not in by_name:
+        raise DisplayError("The primary display is no longer connected")
+    if args.secondary and args.secondary not in by_name:
+        raise DisplayError("The secondary display is no longer connected")
+    if args.secondary == args.primary:
+        raise DisplayError("Primary and secondary displays must be different")
+    secondary = by_name.get(args.secondary) if args.secondary else None
+    positions = position_layout(by_name[args.primary], secondary, args.primary_scale,
+                                args.secondary_scale, args.placement)
+    desired = {
+        "token": secrets.token_urlsafe(12), "expires": int(time.time()) + 15,
+        "primary": args.primary, "secondary": args.secondary,
+        "primary_scale": args.primary_scale, "secondary_scale": args.secondary_scale,
+        "primary_position": positions[args.primary],
+        "secondary_position": positions.get(args.secondary, "auto"),
+        "placement": args.placement,
+    }
+    if args.dry_run:
+        print(json.dumps(desired, separators=(",", ":")))
+        return
+    if PENDING.exists():
+        restore_original()
+    try:
+        host = HOST_LINK.resolve(strict=True)
+        atomic_bytes(ORIGINAL_HOST, host.read_bytes())
+    except OSError as error:
+        raise DisplayError(f"Could not back up the current display configuration: {error}") from error
+    atomic_json(PENDING, desired)
+    try:
+        save_desired(desired)
+        reload_config()
+    except (DisplayError, subprocess.CalledProcessError):
+        restore_original()
+        raise
+    subprocess.Popen(
+        [str(Path(__file__).resolve()), "watchdog", desired["token"]],
+        start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    print(json.dumps(desired, separators=(",", ":")))
+
+
+def command_confirm(token: str) -> None:
+    read_pending(token)
+    PENDING.unlink(missing_ok=True)
+    ORIGINAL_HOST.unlink(missing_ok=True)
+    print('{"kept":true}')
+
+
+def command_revert(token: str | None) -> None:
+    read_pending(token)
+    restore_original()
+    print('{"reverted":true}')
+
+
+def command_watchdog(token: str) -> None:
+    while True:
+        try:
+            value = read_pending(token)
+        except DisplayError:
+            return
+        remaining = int(value["expires"]) - int(time.time())
+        if remaining <= 0:
+            command_revert(token)
+            return
+        time.sleep(min(remaining, 2))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="cozy-display")
+    subs = parser.add_subparsers(dest="command", required=True)
+    preview = subs.add_parser("preview")
+    preview.add_argument("--primary", required=True)
+    preview.add_argument("--secondary", default="")
+    preview.add_argument("--placement", choices=("right", "left", "above", "below"), default="right")
+    preview.add_argument("--primary-scale", type=float, default=1.0)
+    preview.add_argument("--secondary-scale", type=float, default=1.0)
+    preview.add_argument("--dry-run", action="store_true")
+    confirm = subs.add_parser("confirm")
+    confirm.add_argument("token")
+    revert = subs.add_parser("revert")
+    revert.add_argument("token", nargs="?")
+    watchdog = subs.add_parser("watchdog")
+    watchdog.add_argument("token")
+    args = parser.parse_args()
+    if args.command == "preview":
+        command_preview(args)
+    elif args.command == "confirm":
+        command_confirm(args.token)
+    elif args.command == "revert":
+        command_revert(args.token)
+    else:
+        command_watchdog(args.token)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (DisplayError, subprocess.CalledProcessError) as error:
+        print(f"cozy-display: {error}", file=sys.stderr)
+        raise SystemExit(2)

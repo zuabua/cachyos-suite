@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+bool_command() { command -v "$1" >/dev/null 2>&1 && printf true || printf false; }
+bool_process() { pgrep -f "$1" >/dev/null 2>&1 && printf true || printf false; }
+
+status_json() {
+  local gamemode gamescope steam wine xwayland session kernel cachyos mode monitor_count vrr_count
+  gamemode="$(bool_command gamemoderun)"
+  gamescope="$(bool_command gamescope)"
+  steam="$(bool_command steam)"
+  wine="$(bool_command wine)"
+  xwayland="$(bool_process '[X]wayland')"
+  session="${XDG_SESSION_TYPE:-unknown}"
+  kernel="$(uname -r)"
+  [[ "${kernel}" == *cachyos* ]] && cachyos=true || cachyos=false
+  mode="$("${SCRIPT_DIR}/cozy-mode" get 2>/dev/null || printf unknown)"
+  monitor_count=0; vrr_count=0
+  if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+    monitor_json="$("${SCRIPT_DIR}/cozy-ipc" hypr monitors 2>/dev/null || printf '[]')"
+    monitor_count="$(jq 'length' <<<"${monitor_json}" 2>/dev/null || printf 0)"
+    vrr_count="$(jq '[.[] | select((.vrr // false) != false and (.vrr // 0) != 0)] | length' <<<"${monitor_json}" 2>/dev/null || printf 0)"
+  fi
+  jq -n --arg kernel "${kernel}" --arg session "${session}" --arg mode "${mode}" \
+    --argjson cachyos "${cachyos}" --argjson gamemode "${gamemode}" --argjson gamescope "${gamescope}" \
+    --argjson steam "${steam}" --argjson wine "${wine}" --argjson xwayland "${xwayland}" \
+    --argjson monitors "${monitor_count}" --argjson vrr "${vrr_count}" \
+    '{kernel:$kernel,cachyos_kernel:$cachyos,session:$session,desktop_mode:$mode,gamemode:$gamemode,gamescope:$gamescope,steam:$steam,wine:$wine,xwayland_running:$xwayland,monitor_count:$monitors,vrr_monitor_count:$vrr}'
+}
+
+status_human() {
+  local value
+  value="$(status_json)"
+  printf 'Session: %s · kernel %s\n' "$(jq -r .session <<<"${value}")" "$(jq -r .kernel <<<"${value}")"
+  printf 'Tools: GameMode=%s Gamescope=%s Steam=%s Wine=%s\n' \
+    "$(jq -r .gamemode <<<"${value}")" "$(jq -r .gamescope <<<"${value}")" \
+    "$(jq -r .steam <<<"${value}")" "$(jq -r .wine <<<"${value}")"
+  printf 'Displays: %s connected · %s reporting VRR active/capable\n' \
+    "$(jq -r .monitor_count <<<"${value}")" "$(jq -r .vrr_monitor_count <<<"${value}")"
+  printf 'Gaming mode: %s\n' "$(jq -r .desktop_mode <<<"${value}")"
+}
+
+case "${1:-status}" in
+  status) [[ "${2:-}" == --json ]] && status_json || status_human ;;
+  -h|--help|help) printf 'Usage: cozy-game-check status [--json]\n' ;;
+  *) printf 'cozy-game-check: unknown command: %s\n' "$1" >&2; exit 2 ;;
+esac

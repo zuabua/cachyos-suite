@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly PROJECT_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+readonly LAZY_ROOT="${XDG_DATA_HOME:-${HOME}/.local/share}/nvim/lazy"
+readonly MASON_ROOT="${XDG_DATA_HOME:-${HOME}/.local/share}/nvim/mason"
+readonly -a MANAGED_TOOLS=(
+  bash-language-server basedpyright codelldb debugpy eslint-lsp js-debug-adapter
+  lua-language-server markdownlint-cli2 marksman prettierd ruff shellcheck
+  shfmt stylua taplo tree-sitter-cli vtsls yaml-language-server
+)
+
+status_json() {
+  local nvim=false lazyvim=false mason=false missing=() managed_missing=() command_name package_name
+  command -v nvim >/dev/null 2>&1 && nvim=true
+  [[ -d "${LAZY_ROOT}/LazyVim" ]] && lazyvim=true
+  [[ -d "${LAZY_ROOT}/mason.nvim" ]] && mason=true
+  for command_name in git rg fd node python3 uv shellcheck shfmt stylua tree-sitter lazygit gh qmlls6; do
+    command -v "${command_name}" >/dev/null 2>&1 || missing+=("${command_name}")
+  done
+  for package_name in "${MANAGED_TOOLS[@]}"; do
+    [[ -d "${MASON_ROOT}/packages/${package_name}" ]] || managed_missing+=("${package_name}")
+  done
+  jq -n --argjson nvim "${nvim}" --argjson lazyvim "${lazyvim}" --argjson mason "${mason}" \
+    --arg version "$(nvim --version 2>/dev/null | head -1 || printf unavailable)" \
+    --argjson missing "$(jq -cn --args '$ARGS.positional' "${missing[@]}")" \
+    --argjson managed_missing "$(jq -cn --args '$ARGS.positional' "${managed_missing[@]}")" \
+    --argjson managed_total "${#MANAGED_TOOLS[@]}" \
+    '{neovim:$nvim,neovim_version:$version,lazyvim:$lazyvim,mason:$mason,missing_commands:$missing,managed_tools:{total:$managed_total,missing:$managed_missing},ready:($nvim and $lazyvim and $mason and ($missing|length == 0) and ($managed_missing|length == 0))}'
+}
+
+status_human() {
+  local value
+  value="$(status_json)"
+  printf 'Neovim: %s\n' "$(jq -r .neovim_version <<<"${value}")"
+  printf 'LazyVim: %s · Mason: %s\n' "$(jq -r 'if .lazyvim then "installed" else "not installed" end' <<<"${value}")" \
+    "$(jq -r 'if .mason then "installed" else "not installed" end' <<<"${value}")"
+  if [[ "$(jq '.managed_tools.missing | length' <<<"${value}")" -gt 0 ]]; then
+    printf 'Missing managed editor tools: %s\n' "$(jq -r '.managed_tools.missing | join(", ")' <<<"${value}")"
+  else
+    printf 'Managed editor tools: %s/%s installed.\n' "$(jq -r '.managed_tools.total' <<<"${value}")" \
+      "$(jq -r '.managed_tools.total' <<<"${value}")"
+  fi
+  if [[ "$(jq '.missing_commands | length' <<<"${value}")" -gt 0 ]]; then
+    printf 'Missing system developer commands: %s\n' "$(jq -r '.missing_commands | join(", ")' <<<"${value}")"
+  else
+    printf 'Core developer commands are available.\n'
+  fi
+}
+
+case "${1:-status}" in
+  status) [[ "${2:-}" == --json ]] && status_json || status_human ;;
+  sync)
+    exec nvim --headless "+Lazy! sync" "+MasonToolsInstallSync" \
+      "+lua require('config.dev').sync_treesitter()" +qa!
+    ;;
+  health)
+    exec nvim --headless "+checkhealth lazy" "+checkhealth lsp" "+checkhealth mason" +qa
+    ;;
+  setup)
+    shift
+    exec "${PROJECT_ROOT}/install/dev-setup.sh" "$@"
+    ;;
+  -h|--help|help)
+    printf 'Usage: cozy dev <status [--json]|setup [options]|sync|health>\n'
+    ;;
+  *) printf 'cozy-dev: unknown command: %s\n' "$1" >&2; exit 2 ;;
+esac

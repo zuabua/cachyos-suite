@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+readonly WORKSPACE_NAME="special:cozy-terminal"
+readonly WINDOW_CLASS="cozy-dropterm"
+
+usage() {
+  printf '%s\n' 'Usage: cozy-terminal <toggle|show|hide|status>'
+}
+
+require_session() {
+  command -v hyprctl >/dev/null 2>&1 || {
+    printf 'Hyprland control command is unavailable.\n' >&2
+    exit 1
+  }
+}
+
+is_visible() {
+  local monitors
+  monitors="$(hyprctl monitors -j 2>/dev/null)" || return 2
+  jq -e \
+    --arg workspace "${WORKSPACE_NAME}" \
+    'any(.[]; .specialWorkspace.name == $workspace)' \
+    <<<"${monitors}" >/dev/null 2>&1
+}
+
+window_pid() {
+  local clients
+  clients="$(hyprctl clients -j 2>/dev/null)" || return 2
+  jq -r \
+    --arg class "${WINDOW_CLASS}" \
+    '[.[] | select(.class == $class)][0].pid // empty' \
+    <<<"${clients}" 2>/dev/null
+}
+
+toggle_workspace() {
+  hyprctl eval 'hl.dispatch(hl.dsp.workspace.toggle_special("cozy-terminal"))' >/dev/null
+}
+
+require_session
+
+case "${1:-}" in
+  toggle)
+    toggle_workspace
+    ;;
+  show)
+    is_visible || toggle_workspace
+    ;;
+  hide)
+    is_visible && toggle_workspace || true
+    ;;
+  status)
+    if ! hyprctl monitors -j 2>/dev/null | jq -e 'type == "array"' >/dev/null 2>&1; then
+      printf 'unavailable\n'
+      exit 1
+    fi
+    pid="$(window_pid || true)"
+    if [[ -z "${pid}" ]]; then
+      printf 'stopped\n'
+    elif is_visible; then
+      printf 'visible (pid %s)\n' "${pid}"
+    else
+      printf 'hidden (pid %s)\n' "${pid}"
+    fi
+    ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

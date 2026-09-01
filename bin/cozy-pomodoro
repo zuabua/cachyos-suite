@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+readonly CONFIG_ROOT="${XDG_CONFIG_HOME:-${HOME}/.config}"
+readonly STATE_DIR="${CONFIG_ROOT}/cozy"
+readonly STATE_FILE="${STATE_DIR}/pomodoro.json"
+readonly LOCK_FILE="${STATE_DIR}/pomodoro.lock"
+readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+notify_completion() {
+  local summary="$1" body="$2"
+  jq -cn --arg summary "${summary}" --arg body "${body}" '{
+    summary: $summary,
+    body: $body,
+    app_name: "Cozy Pomodoro",
+    urgency: "normal",
+    transient: true
+  }' | "${SCRIPT_DIR}/cozy-notify" send >/dev/null 2>&1 || true
+}
+
+default_state() {
+  jq -n '{
+    version: 1,
+    phase: "work",
+    status: "idle",
+    remaining_seconds: 1500,
+    ends_at: 0,
+    work_seconds: 1500,
+    break_seconds: 300,
+    completed_work_sessions: 0
+  }'
+}
+
+ensure_state() {
+  mkdir -p -- "${STATE_DIR}"
+  if [[ ! -s "${STATE_FILE}" ]] || ! jq -e '
+      type == "object"
+      and (.phase == "work" or .phase == "break")
+      and (.status == "idle" or .status == "running" or .status == "paused")
+      and (.remaining_seconds | type == "number")
+      and (.ends_at | type == "number")
+      and (.work_seconds | type == "number")
+      and (.break_seconds | type == "number")
+      and (.completed_work_sessions | type == "number")
+    ' "${STATE_FILE}" >/dev/null 2>&1; then
+    default_state > "${STATE_FILE}"
+  fi
+}
+
+write_state() {
+  local json="$1" temporary
+  temporary="$(mktemp "${STATE_DIR}/pomodoro.XXXXXX")"
+  printf '%s\n' "${json}" > "${temporary}"
+  mv -- "${temporary}" "${STATE_FILE}"
+}
+
+phase_duration() {
+  local phase="$1"
+  jq -r --arg phase "${phase}" \
+    'if $phase == "work" then .work_seconds else .break_seconds end' \
+    "${STATE_FILE}"
+}
+
+complete_if_due() {
+  local should_notify="${1:-false}" now state status ends_at phase next_phase next_duration completed
+  now="$(date +%s)"
+  status="$(jq -r '.status' "${STATE_FILE}")"
+  ends_at="$(jq -r '.ends_at' "${STATE_FILE}")"
+  [[ "${status}" == "running" && "${ends_at}" -le "${now}" ]] || return 0
+
+  phase="$(jq -r '.phase' "${STATE_FILE}")"
+  if [[ "${phase}" == "work" ]]; then
+    next_phase="break"
+    completed="$(jq -r '.completed_work_sessions + 1' "${STATE_FILE}")"
+  else
+    next_phase="work"
+    completed="$(jq -r '.completed_work_sessions' "${STATE_FILE}")"
+  fi
+  next_duration="$(phase_duration "${next_phase}")"
+  state="$(jq \
+    --arg phase "${next_phase}" \
+    --argjson duration "${next_duration}" \
+    --argjson completed "${completed}" \
+    '.phase = $phase
+      | .status = "idle"
+      | .remaining_seconds = $duration
+      | .ends_at = 0
+      | .completed_work_sessions = $completed' \
+    "${STATE_FILE}")"
+  write_state "${state}"
+
+  if [[ "${should_notify}" == true ]]; then
+    if [[ "${phase}" == "work" ]]; then
+      notify_completion 'Focus complete' 'Time to take a short break.'
+    else
+      notify_completion 'Break complete' 'Ready for another focus session?'
+    fi
+  fi
+}
+
+print_status() {
+  local now
+  now="$(date +%s)"
+  jq --argjson now "${now}" '
+    .remaining_seconds = (if .status == "running"
+      then ([.ends_at - $now, 0] | max)
+      else .remaining_seconds
+      end)
+  ' "${STATE_FILE}"
+}
+
+start_timer() {
+  local now remaining state
+  complete_if_due true
+  if [[ "$(jq -r '.status' "${STATE_FILE}")" == "running" ]]; then
+    return
+  fi
+  now="$(date +%s)"
+  remaining="$(jq -r '.remaining_seconds' "${STATE_FILE}")"
+  (( remaining > 0 )) || remaining="$(phase_duration "$(jq -r '.phase' "${STATE_FILE}")")"
+  state="$(jq --argjson ends "$((now + remaining))" \
+    --argjson remaining "${remaining}" \
+    '.status = "running" | .remaining_seconds = $remaining | .ends_at = $ends' \
+    "${STATE_FILE}")"
+  write_state "${state}"
+}
+
+pause_timer() {
+  local now ends_at remaining state
+  [[ "$(jq -r '.status' "${STATE_FILE}")" == "running" ]] || return
+  now="$(date +%s)"
+  ends_at="$(jq -r '.ends_at' "${STATE_FILE}")"
+  remaining=$((ends_at - now))
+  (( remaining > 0 )) || remaining=0
+  state="$(jq --argjson remaining "${remaining}" \
+    '.status = "paused" | .remaining_seconds = $remaining | .ends_at = 0' \
+    "${STATE_FILE}")"
+  write_state "${state}"
+}
+
+reset_timer() {
+  local duration state
+  duration="$(phase_duration "$(jq -r '.phase' "${STATE_FILE}")")"
+  state="$(jq --argjson duration "${duration}" \
+    '.status = "idle" | .remaining_seconds = $duration | .ends_at = 0' \
+    "${STATE_FILE}")"
+  write_state "${state}"
+}
+
+select_phase() {
+  local phase="$1" duration state
+  [[ "${phase}" == "work" || "${phase}" == "break" ]] || {
+    printf 'Expected work or break.\n' >&2
+    exit 2
+  }
+  duration="$(phase_duration "${phase}")"
+  state="$(jq --arg phase "${phase}" --argjson duration "${duration}" \
+    '.phase = $phase | .status = "idle" | .remaining_seconds = $duration | .ends_at = 0' \
+    "${STATE_FILE}")"
+  write_state "${state}"
+}
+
+usage() {
+  printf '%s\n' \
+    'Usage: cozy-pomodoro <status|start|pause|toggle|reset|select work|select break|tick>' \
+    '' \
+    'The timer is stored in ~/.config/cozy/pomodoro.json.'
+}
+
+ensure_state
+exec 9>"${LOCK_FILE}"
+flock 9
+
+case "${1:-status}" in
+  status)
+    complete_if_due false
+    ;;
+  start)
+    start_timer
+    ;;
+  pause)
+    pause_timer
+    ;;
+  toggle)
+    if [[ "$(jq -r '.status' "${STATE_FILE}")" == "running" ]]; then
+      pause_timer
+    else
+      start_timer
+    fi
+    ;;
+  reset)
+    reset_timer
+    ;;
+  select)
+    select_phase "${2:-}"
+    ;;
+  tick)
+    complete_if_due true
+    ;;
+  -h|--help|help)
+    usage
+    exit 0
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac
+
+print_status

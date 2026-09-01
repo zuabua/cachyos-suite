@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from cozy_ipc import IpcError, hypr_json
+
+
+HOME = Path.home()
+CONFIG_ROOT = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
+STATE_PATH = CONFIG_ROOT / "cozy" / "clipboard.json"
+RUNTIME_ROOT = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / f"cozy-clipboard-{os.getuid()}"
+DEFAULT_EXCLUSIONS = (
+    "1password",
+    "bitwarden",
+    "keepass",
+    "keepassxc",
+    "org.gnome.secrets",
+    "seahorse",
+)
+
+
+class ClipboardError(RuntimeError):
+    pass
+
+
+def default_state() -> dict[str, object]:
+    return {
+        "version": 1,
+        "privacy": {
+            "enabled": True,
+            "excluded_apps": list(DEFAULT_EXCLUSIONS),
+        },
+    }
+
+
+def normalize_app(value: object) -> str:
+    return str(value or "").strip().lower()
+
+
+def normalize_state(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return default_state()
+    privacy = value.get("privacy")
+    if not isinstance(privacy, dict):
+        privacy = {}
+    exclusions = privacy.get("excluded_apps")
+    if not isinstance(exclusions, list):
+        exclusions = list(DEFAULT_EXCLUSIONS)
+    normalized: list[str] = []
+    for item in exclusions:
+        application = normalize_app(item)
+        if application and application not in normalized:
+            normalized.append(application)
+    return {
+        "version": 1,
+        "privacy": {
+            "enabled": privacy.get("enabled") is not False,
+            "excluded_apps": normalized,
+        },
+    }
+
+
+def read_state() -> dict[str, object]:
+    try:
+        return normalize_state(json.loads(STATE_PATH.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return default_state()
+    except (OSError, json.JSONDecodeError) as error:
+        raise ClipboardError(f"Could not read {STATE_PATH}: {error}") from error
+
+
+def atomic_write(value: dict[str, object]) -> None:
+    STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f"{STATE_PATH.name}.", dir=STATE_PATH.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(normalize_state(value), handle, ensure_ascii=False, separators=(",", ":"))
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, STATE_PATH)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def focused_applications() -> list[str]:
+    try:
+        value = hypr_json("activewindow", expected_type=dict)
+    except IpcError:
+        return []
+    assert isinstance(value, dict)
+    applications: list[str] = []
+    for key in ("class", "initialClass"):
+        application = normalize_app(value.get(key))
+        if application and application not in applications:
+            applications.append(application)
+    return applications
+
+
+def matching_exclusion(applications: list[str], exclusions: list[str]) -> str:
+    for application in applications:
+        for exclusion in exclusions:
+            if application == exclusion or exclusion in application:
+                return exclusion
+    return ""
+
+
+def run_with_id(command: list[str], entry_id: int) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(command, input=str(entry_id).encode(), check=False)
+
+
+def command_list() -> None:
+    result = subprocess.run(["cliphist", "list"], check=False)
+    if result.returncode not in (0, 1):
+        raise ClipboardError("Could not read clipboard history")
+
+
+def command_copy(entry_id: int) -> None:
+    decoder = subprocess.Popen(
+        ["cliphist", "decode"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    )
+    assert decoder.stdin is not None
+    assert decoder.stdout is not None
+    decoder.stdin.write(str(entry_id).encode())
+    decoder.stdin.close()
+    copier = subprocess.run(["wl-copy"], stdin=decoder.stdout, check=False)
+    decoder.stdout.close()
+    decoder_status = decoder.wait()
+    if decoder_status != 0 or copier.returncode != 0:
+        raise ClipboardError("Could not restore that clipboard entry")
+
+
+def command_store() -> None:
+    state = read_state()
+    privacy = state["privacy"]
+    assert isinstance(privacy, dict)
+    exclusions = [normalize_app(item) for item in privacy["excluded_apps"]]
+    excluded = privacy["enabled"] is True and matching_exclusion(
+        focused_applications(), exclusions
+    )
+    if excluded:
+        while sys.stdin.buffer.read(1024 * 1024):
+            pass
+        return
+    result = subprocess.run(["cliphist", "store"], stdin=sys.stdin.buffer, check=False)
+    if result.returncode != 0:
+        raise ClipboardError("Could not store clipboard content")
+
+
+def command_preview(entry_id: int) -> None:
+    RUNTIME_ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(RUNTIME_ROOT, 0o700)
+    descriptor, temporary_name = tempfile.mkstemp(prefix="preview.", dir=RUNTIME_ROOT)
+    current = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as output:
+            result = subprocess.run(
+                ["cliphist", "decode"],
+                input=str(entry_id).encode(),
+                stdout=output,
+                check=False,
+            )
+        if result.returncode != 0 or current.stat().st_size == 0:
+            raise ClipboardError("Could not decode that image")
+        for existing in RUNTIME_ROOT.glob("preview.*"):
+            if existing != current:
+                existing.unlink(missing_ok=True)
+        print(current)
+    except Exception:
+        current.unlink(missing_ok=True)
+        raise
+
+
+def command_privacy(enabled: bool) -> None:
+    state = read_state()
+    privacy = state["privacy"]
+    assert isinstance(privacy, dict)
+    privacy["enabled"] = enabled
+    atomic_write(state)
+    print(json.dumps(normalize_state(state), separators=(",", ":")))
+
+
+def command_exclude(action: str, application: str) -> None:
+    state = read_state()
+    privacy = state["privacy"]
+    assert isinstance(privacy, dict)
+    if action == "reset":
+        privacy["excluded_apps"] = list(DEFAULT_EXCLUSIONS)
+    else:
+        normalized = normalize_app(application)
+        if not normalized:
+            raise ClipboardError("Application class cannot be empty")
+        exclusions = [normalize_app(item) for item in privacy["excluded_apps"]]
+        if action == "add" and normalized not in exclusions:
+            exclusions.append(normalized)
+        elif action == "remove":
+            exclusions = [item for item in exclusions if item != normalized]
+        privacy["excluded_apps"] = exclusions
+    atomic_write(state)
+    print(json.dumps(normalize_state(state), separators=(",", ":")))
+
+
+def command_clear_preview() -> None:
+    if RUNTIME_ROOT.is_dir():
+        shutil.rmtree(RUNTIME_ROOT)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="cozy-clipboard")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers.add_parser("list")
+    copy = subparsers.add_parser("copy")
+    copy.add_argument("id", type=int)
+    delete = subparsers.add_parser("delete")
+    delete.add_argument("id", type=int)
+    subparsers.add_parser("clear")
+    subparsers.add_parser("store")
+    preview = subparsers.add_parser("preview")
+    preview.add_argument("id", type=int)
+    subparsers.add_parser("preview-clear")
+    subparsers.add_parser("status")
+    privacy = subparsers.add_parser("privacy")
+    privacy.add_argument("state", choices=("on", "off"))
+    exclude = subparsers.add_parser("exclude")
+    exclude.add_argument("action", choices=("add", "remove", "reset"))
+    exclude.add_argument("application", nargs="?", default="")
+    args = parser.parse_args()
+
+    if args.command == "list":
+        command_list()
+    elif args.command == "copy":
+        command_copy(args.id)
+    elif args.command == "delete":
+        result = run_with_id(["cliphist", "delete"], args.id)
+        if result.returncode != 0:
+            raise ClipboardError("Could not delete that clipboard entry")
+    elif args.command == "clear":
+        if subprocess.run(["cliphist", "wipe"], check=False).returncode != 0:
+            raise ClipboardError("Could not clear clipboard history")
+    elif args.command == "store":
+        command_store()
+    elif args.command == "preview":
+        command_preview(args.id)
+    elif args.command == "preview-clear":
+        command_clear_preview()
+    elif args.command == "status":
+        value = read_state()
+        applications = focused_applications()
+        privacy_value = value["privacy"]
+        assert isinstance(privacy_value, dict)
+        value["active_applications"] = applications
+        value["active_exclusion"] = matching_exclusion(
+            applications, [normalize_app(item) for item in privacy_value["excluded_apps"]]
+        )
+        print(json.dumps(value, separators=(",", ":")))
+    elif args.command == "privacy":
+        command_privacy(args.state == "on")
+    else:
+        command_exclude(args.action, args.application)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except ClipboardError as error:
+        print(f"cozy-clipboard: {error}", file=sys.stderr)
+        raise SystemExit(2)

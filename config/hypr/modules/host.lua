@@ -22,6 +22,8 @@ local override_keys = {
   "COZY_SECONDARY_POSITION",
   "COZY_PRIMARY_SCALE",
   "COZY_SECONDARY_SCALE",
+  "COZY_PRIMARY_WORKSPACE_COUNT",
+  "COZY_SINGLE_MONITOR_WORKSPACE_COUNT",
 }
 
 for _, key in ipairs(override_keys) do

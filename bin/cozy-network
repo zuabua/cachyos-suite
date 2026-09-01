@@ -1,0 +1,406 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+UUID_PATTERN = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+class NetworkError(RuntimeError):
+    pass
+
+
+def read_enterprise_request() -> dict[str, object]:
+    line = sys.stdin.readline(65537)
+    if not line or len(line) > 65536:
+        raise NetworkError("The enterprise Wi-Fi request was empty or too large.")
+    try:
+        value = json.loads(line)
+    except json.JSONDecodeError as error:
+        raise NetworkError("The enterprise Wi-Fi request was invalid.") from error
+    if not isinstance(value, dict):
+        raise NetworkError("The enterprise Wi-Fi request must be an object.")
+    return value
+
+
+def required_text(value: dict[str, object], key: str, label: str, limit: int = 256) -> str:
+    text = str(value.get(key, "")).strip()
+    if not text:
+        raise NetworkError(f"{label} is required.")
+    if len(text) > limit:
+        raise NetworkError(f"{label} is too long.")
+    return text
+
+
+def optional_text(value: dict[str, object], key: str, limit: int = 512) -> str:
+    text = str(value.get(key, "")).strip()
+    if len(text) > limit:
+        raise NetworkError(f"{key.replace('_', ' ').title()} is too long.")
+    return text
+
+
+def required_secret(value: dict[str, object], key: str, label: str, limit: int) -> str:
+    text = str(value.get(key, ""))
+    if not text:
+        raise NetworkError(f"{label} is required.")
+    if len(text) > limit:
+        raise NetworkError(f"{label} is too long.")
+    return text
+
+
+def certificate_path(value: dict[str, object], key: str, label: str, required: bool) -> str:
+    text = optional_text(value, key, 4096)
+    if not text:
+        if required:
+            raise NetworkError(f"{label} is required.")
+        return ""
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        raise NetworkError(f"{label} must use an absolute path.")
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError as error:
+        raise NetworkError(f"{label} does not exist.") from error
+    if not resolved.is_file() or not os.access(resolved, os.R_OK):
+        raise NetworkError(f"{label} is not a readable file.")
+    return str(resolved)
+
+
+def build_enterprise_connection(value: dict[str, object]):
+    try:
+        import gi
+        gi.require_version("NM", "1.0")
+        from gi.repository import GLib, NM
+    except (ImportError, ValueError) as error:
+        raise NetworkError("Python libnm bindings are not installed.") from error
+
+    ssid = required_text(value, "ssid", "Network name", 32)
+    identity = required_text(value, "identity", "Identity")
+    auth = str(value.get("auth", "password")).strip().lower()
+    if auth not in ("password", "tls"):
+        raise NetworkError("Authentication must be password or TLS.")
+    eap = str(value.get("eap", "peap" if auth == "password" else "tls")).lower()
+    if auth == "password" and eap not in ("peap", "ttls"):
+        raise NetworkError("Password authentication supports PEAP or TTLS.")
+    if auth == "tls" and eap != "tls":
+        raise NetworkError("Certificate authentication requires EAP-TLS.")
+    security_mode = str(value.get("security", "wpa-eap")).strip().lower()
+    if security_mode not in ("wpa-eap", "suite-b-192"):
+        raise NetworkError("That enterprise Wi-Fi security mode is not supported.")
+    if security_mode == "suite-b-192" and auth != "tls":
+        raise NetworkError("WPA3 Enterprise Suite-B requires certificate authentication.")
+
+    system_ca = value.get("system_ca") is not False
+    ca_cert = certificate_path(value, "ca_cert", "CA certificate", not system_ca)
+    domain = optional_text(value, "domain", 253)
+    anonymous = optional_text(value, "anonymous_identity", 256)
+    remember = value.get("remember") is not False
+
+    connection = NM.SimpleConnection.new()
+    setting_connection = NM.SettingConnection.new()
+    setting_connection.props.id = f"{ssid} (Enterprise)"
+    setting_connection.props.uuid = NM.utils_uuid_generate()
+    setting_connection.props.type = "802-11-wireless"
+    setting_connection.props.autoconnect = True
+    connection.add_setting(setting_connection)
+
+    wireless = NM.SettingWireless.new()
+    wireless.props.ssid = GLib.Bytes.new(ssid.encode("utf-8"))
+    wireless.props.mode = "infrastructure"
+    connection.add_setting(wireless)
+
+    security = NM.SettingWirelessSecurity.new()
+    security.props.key_mgmt = (
+        "wpa-eap-suite-b-192" if security_mode == "suite-b-192" else "wpa-eap"
+    )
+    connection.add_setting(security)
+
+    dot1x = NM.Setting8021x.new()
+    dot1x.add_eap_method(eap)
+    dot1x.props.identity = identity
+    dot1x.props.system_ca_certs = system_ca
+    if anonymous:
+        dot1x.props.anonymous_identity = anonymous
+    if domain:
+        dot1x.props.domain_suffix_match = domain
+    if ca_cert and not dot1x.set_ca_cert(
+        ca_cert, NM.Setting8021xCKScheme.PATH, NM.Setting8021xCKFormat.UNKNOWN
+    ):
+        raise NetworkError("NetworkManager could not read the CA certificate.")
+
+    if auth == "password":
+        password = required_secret(value, "password", "Password", 1024)
+        inner = str(value.get("inner", "mschapv2")).strip().lower()
+        allowed = ("mschapv2",) if eap == "peap" else ("pap", "chap", "mschap", "mschapv2")
+        if inner not in allowed:
+            raise NetworkError(f"{inner or 'That'} is not a supported {eap.upper()} inner method.")
+        dot1x.props.phase2_auth = inner
+        dot1x.props.password = password
+        dot1x.props.password_flags = 0 if remember else NM.SettingSecretFlags.NOT_SAVED
+    else:
+        client_cert = certificate_path(value, "client_cert", "Client certificate", False)
+        private_key = certificate_path(value, "private_key", "Private key", True)
+        private_key_password = str(value.get("private_key_password", ""))
+        if client_cert and not dot1x.set_client_cert(
+            client_cert, NM.Setting8021xCKScheme.PATH, NM.Setting8021xCKFormat.UNKNOWN
+        ):
+            raise NetworkError("NetworkManager could not read the client certificate.")
+        if not dot1x.set_private_key(
+            private_key,
+            private_key_password,
+            NM.Setting8021xCKScheme.PATH,
+            NM.Setting8021xCKFormat.UNKNOWN,
+        ):
+            raise NetworkError("NetworkManager could not read or decrypt the private key.")
+        dot1x.props.private_key_password_flags = (
+            0 if remember else NM.SettingSecretFlags.NOT_SAVED
+        )
+    connection.add_setting(dot1x)
+
+    ipv4 = NM.SettingIP4Config.new()
+    ipv4.props.method = "auto"
+    connection.add_setting(ipv4)
+    ipv6 = NM.SettingIP6Config.new()
+    ipv6.props.method = "auto"
+    connection.add_setting(ipv6)
+
+    try:
+        connection.verify()
+    except GLib.Error as error:
+        raise NetworkError(f"NetworkManager rejected the profile: {error.message}") from error
+    summary = {
+        "ssid": ssid,
+        "auth": auth,
+        "security": security_mode,
+        "eap": eap,
+        "inner": dot1x.props.phase2_auth or "",
+        "identity": identity,
+        "anonymous_identity": anonymous,
+        "system_ca": system_ca,
+        "ca_cert": ca_cert,
+        "domain": domain,
+        "client_cert": client_cert if auth == "tls" else "",
+        "private_key": private_key if auth == "tls" else "",
+        "remember": remember,
+    }
+    return connection, summary, NM, GLib
+
+
+def activate_enterprise(value: dict[str, object]) -> dict[str, object]:
+    connection, summary, NM, GLib = build_enterprise_connection(value)
+    try:
+        client = NM.Client.new(None)
+    except GLib.Error as error:
+        raise NetworkError(f"Could not connect to NetworkManager: {error.message}") from error
+    device_name = optional_text(value, "device", 64)
+    devices = [
+        device for device in client.get_devices()
+        if device.get_device_type() == NM.DeviceType.WIFI
+        and (not device_name or device.get_iface() == device_name)
+    ]
+    if not devices:
+        raise NetworkError("No usable Wi-Fi device was found.")
+
+    loop = GLib.MainLoop()
+    outcome: dict[str, object] = {}
+    timed_out = False
+
+    def completed(source, result, _data=None):
+        try:
+            outcome["active"] = source.add_and_activate_connection_finish(result)
+        except GLib.Error as error:
+            outcome["error"] = error.message
+        loop.quit()
+
+    client.add_and_activate_connection_async(
+        connection, devices[0], None, None, completed, None
+    )
+
+    def timeout():
+        nonlocal timed_out
+        timed_out = True
+        outcome["error"] = "NetworkManager did not accept the profile in time."
+        loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    timeout_id = GLib.timeout_add_seconds(30, timeout)
+    loop.run()
+    if not timed_out:
+        GLib.source_remove(timeout_id)
+    if "error" in outcome:
+        raise NetworkError(str(outcome["error"]))
+    summary["accepted"] = True
+    return summary
+
+
+def run_nmcli(arguments: list[str]) -> subprocess.CompletedProcess[str]:
+    environment = os.environ.copy()
+    environment["LC_ALL"] = "C"
+    try:
+        return subprocess.run(
+            ["nmcli", *arguments],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+            env=environment,
+        )
+    except FileNotFoundError as error:
+        raise NetworkError("NetworkManager tools are not installed.") from error
+    except subprocess.TimeoutExpired as error:
+        raise NetworkError("NetworkManager did not respond in time.") from error
+
+
+def nmcli_error(result: subprocess.CompletedProcess[str], fallback: str) -> NetworkError:
+    reason = (result.stderr or result.stdout or "").strip()
+    if reason.startswith("Error:"):
+        reason = reason.removeprefix("Error:").strip()
+    return NetworkError(reason or fallback)
+
+
+def split_escaped(line: str, separator: str = ":") -> list[str]:
+    fields: list[str] = []
+    current: list[str] = []
+    escaped = False
+    for character in line:
+        if escaped:
+            current.append(character)
+            escaped = False
+        elif character == "\\":
+            escaped = True
+        elif character == separator:
+            fields.append("".join(current))
+            current = []
+        else:
+            current.append(character)
+    if escaped:
+        current.append("\\")
+    fields.append("".join(current))
+    return fields
+
+
+def saved_wifi_connections() -> list[dict[str, object]]:
+    result = run_nmcli([
+        "-t", "--escape", "yes",
+        "-f", "UUID,NAME,TYPE,AUTOCONNECT,DEVICE",
+        "connection", "show",
+    ])
+    if result.returncode != 0:
+        raise nmcli_error(result, "Could not read saved Wi-Fi networks.")
+    connections: list[dict[str, object]] = []
+    for line in result.stdout.splitlines():
+        fields = split_escaped(line)
+        if len(fields) != 5 or fields[2] not in ("802-11-wireless", "wifi"):
+            continue
+        uuid, name, _, autoconnect, device = fields
+        if not UUID_PATTERN.fullmatch(uuid):
+            continue
+        connections.append({
+            "uuid": uuid.lower(),
+            "name": name or "Unnamed Wi-Fi network",
+            "autoconnect": autoconnect.lower() == "yes",
+            "device": device,
+            "active": bool(device),
+        })
+    connections.sort(key=lambda value: (
+        not bool(value["active"]), str(value["name"]).casefold()
+    ))
+    return connections
+
+
+def wifi_device_state() -> dict[str, str]:
+    result = run_nmcli([
+        "-t", "--escape", "yes",
+        "-f", "GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.REASON",
+        "device", "show",
+    ])
+    if result.returncode != 0:
+        return {"device": "", "state": "unavailable", "reason": ""}
+    current: dict[str, str] = {}
+    devices: list[dict[str, str]] = []
+    for line in result.stdout.splitlines() + [""]:
+        if not line:
+            if current:
+                devices.append(current)
+                current = {}
+            continue
+        fields = split_escaped(line)
+        if len(fields) >= 2:
+            current[fields[0]] = ":".join(fields[1:])
+    for device in devices:
+        if device.get("GENERAL.TYPE") == "wifi":
+            state = device.get("GENERAL.STATE", "")
+            reason = device.get("GENERAL.REASON", "")
+            return {
+                "device": device.get("GENERAL.DEVICE", ""),
+                "state": state.split(" ", 1)[-1].strip("()") or "unknown",
+                "reason": reason.split(" ", 1)[-1].strip("()"),
+            }
+    return {"device": "", "state": "unavailable", "reason": "No Wi-Fi device found"}
+
+
+def status() -> dict[str, object]:
+    return {
+        "version": 1,
+        "available": True,
+        "wifi": wifi_device_state(),
+        "saved": saved_wifi_connections(),
+    }
+
+
+def forget_connection(uuid: str) -> dict[str, object]:
+    normalized = uuid.strip().lower()
+    if not UUID_PATTERN.fullmatch(normalized):
+        raise NetworkError("The saved-network identifier is invalid.")
+    connection = next(
+        (value for value in saved_wifi_connections() if value["uuid"] == normalized),
+        None,
+    )
+    if connection is None:
+        raise NetworkError("That saved Wi-Fi network no longer exists.")
+    result = run_nmcli(["connection", "delete", "uuid", normalized])
+    if result.returncode != 0:
+        raise nmcli_error(result, "Could not forget that Wi-Fi network.")
+    value = status()
+    value["forgotten"] = {"uuid": normalized, "name": connection["name"]}
+    return value
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Inspect and manage Cozy network state")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status")
+    commands.add_parser("enterprise-validate")
+    commands.add_parser("enterprise-connect")
+    forget = commands.add_parser("forget")
+    forget.add_argument("uuid")
+    arguments = parser.parse_args()
+    if arguments.command == "forget":
+        value = forget_connection(arguments.uuid)
+    elif arguments.command == "enterprise-validate":
+        _, profile, _, _ = build_enterprise_connection(read_enterprise_request())
+        value = {"valid": True, "profile": profile}
+    elif arguments.command == "enterprise-connect":
+        value = {"valid": True, "profile": activate_enterprise(read_enterprise_request())}
+    else:
+        value = status()
+    print(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except NetworkError as error:
+        print(f"cozy-network: {error}", file=sys.stderr)
+        raise SystemExit(2)

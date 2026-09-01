@@ -13,7 +13,7 @@ Pure reference. No prose. For the "why" and walkthroughs, see [README.md](README
 | `Super+Shift+h/j/k/l` | Swap active window with neighbour |
 | `Super+Ctrl+h/j/k/l` | Resize active window −40 / +40 px (hold to repeat) |
 | `Super+Ctrl+←/↓/↑/→` | Resize active window (arrow variant) |
-| `Super+V` | Clipboard history picker (cliphist + wofi) |
+| `Super+V` | Cozy clipboard history picker (`Ctrl+Delete` twice clears all) |
 | `Super+Shift+V` | Toggle window floating |
 | `Super+F` | Toggle true fullscreen (covers waybar) |
 | `Super+C` | Kill active window |
@@ -44,16 +44,30 @@ Pure reference. No prose. For the "why" and walkthroughs, see [README.md](README
 |------|--------|
 | `Super+Q` | Launch terminal (kitty) |
 | `Super+E` | Launch file manager (thunar) |
-| `Super+R` | App launcher (wofi drun) |
+| `Super+R` | Open the Cozy application launcher |
 | `Super+W` | Wallpaper picker (waypaper) |
 | `Super+.` | Emoji picker (bemoji + wtype injects into focused window) |
 | `Super+Shift+C` | Color picker (hyprpicker → hex copied to clipboard) |
 | `Super+Shift+M` | Power menu (lock / suspend / logout / reboot / shutdown) |
 | `Ctrl+Alt+L` | Lock screen (hyprlock) |
 | `Print` | Full-screen screenshot to clipboard |
+| `Shift+Print` | Select a region and open it in the annotation editor |
 | `Super+P` | Region screenshot to clipboard |
-| `Super+Ctrl+P` | Region screenshot saved to `~/Pictures/screenshots/` |
-| `Super+Shift+O` | Region OCR (text from screenshot → clipboard) |
+| `Super+Ctrl+P` | Region screenshot saved to `~/Pictures/Screenshots/` |
+| `Super+Shift+O` | Region OCR (Japanese + English text → clipboard) |
+
+---
+
+## Hardware keys
+
+| Bind | Action |
+|------|--------|
+| `XF86AudioRaiseVolume` / `XF86AudioLowerVolume` | Adjust output volume by 2% with OSD feedback |
+| `XF86AudioMute` | Toggle output mute with OSD feedback |
+| `XF86AudioMicMute` | Toggle microphone mute with OSD feedback |
+| `XF86MonBrightnessUp` / `XF86MonBrightnessDown` | Adjust internal-display brightness by 5% with OSD feedback |
+| `XF86AudioPlay` / `XF86AudioPause` | Toggle media playback |
+| `XF86AudioNext` / `XF86AudioPrev` | Select the next / previous media track |
 
 ---
 
@@ -61,8 +75,8 @@ Pure reference. No prose. For the "why" and walkthroughs, see [README.md](README
 
 | Bind | Action |
 |------|--------|
-| `Super+F1` | Toggle keybinds cheatsheet drawer (this list, searchable) |
-| `F12` | Toggle drop-down scratchpad terminal |
+| `Super+F1` | Toggle the searchable live keybind drawer |
+| `F12` | Toggle the persistent Cozy drop-down terminal |
 | `Super+F12` | Toggle gamemode (compositor eye-candy off) |
 | `Super+T` | Toggle HTB target sticky drawer |
 | `Super+Shift+T` (right-click pill) | HTB VPN up / down toggle |
@@ -72,7 +86,7 @@ Pure reference. No prose. For the "why" and walkthroughs, see [README.md](README
 | `Super+Space` | Toggle universal inbox capture drawer |
 | `Super+Shift+P` | Pomodoro: idle → focus / running → pause / paused → resume |
 | `Super+Shift+W` | Waybar controller drawer (toggle / reorder modules) |
-| `Super+N` | Toggle Do Not Disturb (dunst pause/resume) |
+| `Super+N` | Toggle persistent Cozy Quiet mode; critical notifications still appear |
 
 ---
 

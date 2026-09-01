@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+case "${1:-}" in
+  battery)
+    shopt -s nullglob
+    batteries=(/sys/class/power_supply/BAT*)
+    for battery in "${batteries[@]}"; do
+      [[ -r "${battery}/capacity" ]] || continue
+      capacity="$(<"${battery}/capacity")"
+      status="$(<"${battery}/status")"
+      case "${status}" in
+        Charging) printf 'Charging · %s%%\n' "${capacity}" ;;
+        Full) printf 'Charged · %s%%\n' "${capacity}" ;;
+        *) printf 'Battery · %s%%\n' "${capacity}" ;;
+      esac
+      exit 0
+    done
+    ;;
+  host)
+    printf '%s\n' "$(hostname)"
+    ;;
+  -h|--help)
+    printf 'Usage: cozy-lock-status <battery|host>\n'
+    ;;
+  *)
+    printf 'Usage: cozy-lock-status <battery|host>\n' >&2
+    exit 2
+    ;;
+esac

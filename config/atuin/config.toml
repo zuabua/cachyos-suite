@@ -1,0 +1,10 @@
+# Keep search deliberate: Up remains ordinary Zsh history, while Ctrl-R and
+# Ctrl-Up open Atuin's full database search.
+style = "compact"
+inline_height = 20
+show_preview = true
+enter_accept = false
+filter_mode = "global"
+filter_mode_shell_up_key_binding = "session"
+search_mode = "fuzzy"
+update_check = false

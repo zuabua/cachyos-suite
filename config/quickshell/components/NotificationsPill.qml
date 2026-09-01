@@ -1,18 +1,34 @@
 import QtQuick
 import "../theme"
 
-Rectangle {
+StatusPill {
     id: root
 
-    property int unreadCount: 2
+    property int unreadCount: 0
+    property bool quiet: false
     signal toggled()
+    readonly property string statusDescription: quiet
+        ? (unreadCount > 0 ? unreadCount + " unread · Quiet mode on" : "Quiet mode on")
+        : unreadCount > 0 ? unreadCount + " unread notifications" : "No unread notifications"
+
+    onQuietChanged: notificationCanvas.requestPaint()
+
+    Connections {
+        target: Theme
+        function onMonochromeBarChanged() { notificationCanvas.requestPaint(); }
+        function onTextMutedChanged() { notificationCanvas.requestPaint(); }
+        function onAccentChanged() { notificationCanvas.requestPaint(); }
+    }
+    onBarTextColorChanged: notificationCanvas.requestPaint()
 
     implicitWidth: 28
     implicitHeight: 28
-    radius: 14
-    color: hover.hovered ? Theme.surfaceHover : "transparent"
+    accessibleName: "Notifications · " + statusDescription
+    tooltip: root.statusDescription
+    onActivated: root.toggled()
 
     Canvas {
+        id: notificationCanvas
         anchors.centerIn: parent
         width: 14
         height: 14
@@ -20,8 +36,8 @@ Rectangle {
         onPaint: {
             const context = getContext("2d");
             context.reset();
-            context.strokeStyle = Theme.textMuted;
-            context.fillStyle = Theme.textMuted;
+            context.strokeStyle = root.barStatusColor(root.quiet ? Theme.accent : Theme.textMuted);
+            context.fillStyle = root.barStatusColor(root.quiet ? Theme.accent : Theme.textMuted);
             context.lineWidth = 1.5;
             context.lineCap = "round";
             context.beginPath();
@@ -46,12 +62,19 @@ Rectangle {
         width: 6
         height: 6
         radius: 3
-        color: Theme.accent
+        color: root.barStatusColor(Theme.accent)
         border.width: 1
         border.color: Theme.surfaceRaised
         visible: root.unreadCount > 0
     }
 
-    HoverHandler { id: hover }
-    TapHandler { onTapped: root.toggled() }
+    Rectangle {
+        anchors.centerIn: parent
+        width: 17
+        height: 1
+        rotation: -42
+        visible: root.quiet
+        color: root.barStatusColor(Theme.accent)
+    }
+
 }

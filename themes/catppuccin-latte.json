@@ -1,0 +1,13 @@
+{
+  "id": "catppuccin-latte",
+  "name": "Catppuccin Latte",
+  "description": "Catppuccin's light, warm pastel palette",
+  "palette": {
+    "background": "#eff1f5", "surface": "#e6e9ef",
+    "surfaceRaised": "#dce0e8", "surfaceHover": "#ccd0da",
+    "border": "#9ca0b0", "text": "#4c4f69", "textMuted": "#6c6f85",
+    "accent": "#8839ef", "sage": "#40a02b", "danger": "#d20f39",
+    "warning": "#df8e1d", "blue": "#1e66f5", "purple": "#ea76cb",
+    "cyan": "#179299"
+  }
+}

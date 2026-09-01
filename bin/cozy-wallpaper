@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+readonly CONFIG_ROOT="${XDG_CONFIG_HOME:-${HOME}/.config}"
+readonly STATE_DIR="${CONFIG_ROOT}/cozy"
+readonly STATE_FILE="${STATE_DIR}/wallpapers.json"
+
+wallpaper_dir() {
+  local pictures
+  pictures="$(xdg-user-dir PICTURES 2>/dev/null || true)"
+  if [[ -z "${pictures}" || "${pictures}" == "${HOME}" ]]; then
+    pictures="${HOME}/Pictures"
+  fi
+  printf '%s/Wallpapers\n' "${pictures}"
+}
+
+ensure_state() {
+  mkdir -p -- "${STATE_DIR}" "$(wallpaper_dir)"
+  if [[ ! -s "${STATE_FILE}" ]] || ! jq -e 'type == "object"' "${STATE_FILE}" >/dev/null 2>&1; then
+    printf '{}\n' > "${STATE_FILE}"
+  fi
+}
+
+reconcile_state() {
+  local selections='{}' missing='[]' monitor image temporary
+  ensure_state
+  while IFS= read -r -d '' monitor && IFS= read -r -d '' image; do
+    if [[ -f "${image}" ]]; then
+      selections="$(jq -c --arg monitor "${monitor}" --arg image "${image}" \
+        '. + {($monitor): $image}' <<<"${selections}")"
+    else
+      missing="$(jq -c --arg monitor "${monitor}" --arg image "${image}" \
+        '. + [{monitor: $monitor, path: $image}]' <<<"${missing}")"
+    fi
+  done < <(jq -j 'to_entries[] | .key, "\u0000", .value, "\u0000"' "${STATE_FILE}")
+
+  if [[ "$(jq 'length' <<<"${missing}")" -gt 0 ]]; then
+    temporary="$(mktemp "${STATE_DIR}/wallpapers.XXXXXX")"
+    printf '%s\n' "${selections}" > "${temporary}"
+    chmod 600 "${temporary}"
+    mv -- "${temporary}" "${STATE_FILE}"
+  fi
+  jq -nc --argjson selections "${selections}" --argjson missing "${missing}" \
+    '{selections: $selections, missing: $missing}'
+}
+
+require_monitor() {
+  if [[ -z "${1:-}" || "${1}" == *$'\t'* || "${1}" == *$'\n'* ]]; then
+    printf 'A valid monitor name is required.\n' >&2
+    exit 2
+  fi
+}
+
+case "${1:-}" in
+  list)
+    ensure_state
+    directory="$(wallpaper_dir)"
+    find "${directory}" -type f \( \
+      -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o \
+      -iname '*.webp' -o -iname '*.avif' -o -iname '*.bmp' \
+    \) -print0 \
+      | sort -z \
+      | jq -Rs --arg directory "${directory}" \
+          '{directory: $directory, images: (split("\u0000") | map(select(length > 0)))}'
+    ;;
+  selections)
+    ensure_state
+    jq -c . "${STATE_FILE}"
+    ;;
+  reconcile)
+    reconcile_state
+    ;;
+  contrast)
+    ensure_state
+    result='{}'
+    while IFS= read -r -d '' monitor && IFS= read -r -d '' image; do
+      tone='unknown'
+      if [[ -f "${image}" ]] && command -v magick >/dev/null 2>&1; then
+        luminance="$(magick "${image}[0]" -gravity north -crop '100%x12%+0+0' \
+          +repage -resize '1x1!' -colorspace sRGB \
+          -format '%[fx:0.2126*r+0.7152*g+0.0722*b]' info: 2>/dev/null || true)"
+        if [[ "${luminance}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+          if awk -v value="${luminance}" 'BEGIN { exit !(value >= 0.56) }'; then
+            tone='light'
+          else
+            tone='dark'
+          fi
+        fi
+      fi
+      result="$(jq -c --arg monitor "${monitor}" --arg tone "${tone}" \
+        '. + {($monitor): $tone}' <<<"${result}")"
+    done < <(jq -j 'to_entries[] | .key, "\u0000", .value, "\u0000"' "${STATE_FILE}")
+    printf '%s\n' "${result}"
+    ;;
+  set)
+    require_monitor "${2:-}"
+    image="$(readlink -f -- "${3:-}" 2>/dev/null || true)"
+    if [[ ! -f "${image}" ]]; then
+      printf 'Wallpaper file does not exist.\n' >&2
+      exit 2
+    fi
+    case "${image,,}" in
+      *.jpg|*.jpeg|*.png|*.webp|*.avif|*.bmp) ;;
+      *) printf 'Unsupported wallpaper format.\n' >&2; exit 2 ;;
+    esac
+    ensure_state
+    temporary="$(mktemp "${STATE_DIR}/wallpapers.XXXXXX")"
+    jq --arg monitor "$2" --arg image "${image}" \
+      '. + {($monitor): $image}' "${STATE_FILE}" > "${temporary}"
+    mv -- "${temporary}" "${STATE_FILE}"
+    theme_helper="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/cozy-theme"
+    if [[ -x "${theme_helper}" ]]; then
+      "${theme_helper}" wallpaper-changed "$2" "${image}" >/dev/null || \
+        printf 'Wallpaper saved, but its automatic theme could not be generated.\n' >&2
+    fi
+    ;;
+  clear)
+    require_monitor "${2:-}"
+    ensure_state
+    temporary="$(mktemp "${STATE_DIR}/wallpapers.XXXXXX")"
+    jq --arg monitor "$2" 'del(.[$monitor])' "${STATE_FILE}" > "${temporary}"
+    mv -- "${temporary}" "${STATE_FILE}"
+    ;;
+  open)
+    ensure_state
+    exec thunar "$(wallpaper_dir)"
+    ;;
+  -h|--help)
+    printf 'Usage: cozy-wallpaper <list|selections|reconcile|contrast|set MONITOR FILE|clear MONITOR|open>\n'
+    ;;
+  *)
+    printf 'Usage: cozy-wallpaper <list|selections|reconcile|contrast|set MONITOR FILE|clear MONITOR|open>\n' >&2
+    exit 2
+    ;;
+esac

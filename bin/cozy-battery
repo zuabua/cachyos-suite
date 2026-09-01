@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+
+from cozy_state import JsonStore, StateError
+from cozy_log import record_event
+from cozy_notify import NotificationRequest, deliver_best_effort
+
+
+HOME = Path.home()
+STATE_ROOT = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state"))
+STATE_FILE = STATE_ROOT / "cozy-desktop" / "battery.json"
+
+
+def default_state() -> dict[str, object]:
+    return {"version": 1, "alerted_band": 0, "last_percentage": None}
+
+
+STATE_STORE = JsonStore(
+    STATE_FILE,
+    default_state,
+    expected_type=dict,
+    strict=False,
+    pretty=True,
+    sort_keys=True,
+)
+
+
+def read_state() -> dict[str, object]:
+    return STATE_STORE.read()
+
+
+def write_state(value: dict[str, object]) -> None:
+    STATE_STORE.write(value)
+
+
+def duration(seconds: int) -> str:
+    if seconds <= 0:
+        return ""
+    minutes = max(1, round(seconds / 60))
+    hours, remainder = divmod(minutes, 60)
+    if hours and remainder:
+        return f"{hours}h {remainder}m remaining"
+    if hours:
+        return f"{hours}h remaining"
+    return f"{remainder}m remaining"
+
+
+def check(percentage: int, charging: bool, seconds: int) -> dict[str, object]:
+    state = read_state()
+    try:
+        previous_band = int(state.get("alerted_band", 0))
+    except (TypeError, ValueError):
+        previous_band = 0
+    band = 0 if charging or percentage >= 20 else 2 if percentage <= 7 else 1 if percentage <= 15 else previous_band
+    notify = band > previous_band
+    state.update({"version": 1, "alerted_band": band, "last_percentage": percentage})
+    write_state(state)
+
+    if band == 0 and previous_band > 0:
+        record_event("battery", "warning_cleared", outcome="normal")
+    elif notify:
+        record_event(
+            "battery", "warning_raised",
+            severity="warning" if band == 1 else "error",
+            outcome="low" if band == 1 else "critical",
+        )
+
+    if notify:
+        critical = band == 2
+        title = "Critical battery" if critical else "Battery is running low"
+        detail = f"{percentage}% remaining"
+        estimate = duration(seconds)
+        if estimate:
+            detail += f" · {estimate}"
+        if critical:
+            detail += ". Connect power soon."
+        if os.environ.get("COZY_BATTERY_NOTIFY", "1") != "0":
+            deliver_best_effort(
+                NotificationRequest(
+                    summary=title,
+                    body=detail,
+                    app_name="Cozy Power",
+                    urgency="critical" if critical else "normal",
+                    icon="battery-caution-symbolic",
+                )
+            )
+    return {"notify": notify, "band": band, "percentage": percentage}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Manage Cozy battery warning state")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status")
+    commands.add_parser("reset")
+    check_parser = commands.add_parser("check")
+    check_parser.add_argument("percentage", type=int, choices=range(0, 101))
+    check_parser.add_argument("state", choices=("charging", "discharging", "full", "unknown"))
+    check_parser.add_argument("seconds", type=int, nargs="?", default=0)
+    arguments = parser.parse_args()
+
+    if arguments.command == "reset":
+        state = default_state()
+        write_state(state)
+        record_event("battery", "warning_reset", outcome="success")
+        print(json.dumps(state))
+    elif arguments.command == "check":
+        print(json.dumps(check(
+            arguments.percentage,
+            arguments.state in ("charging", "full"),
+            max(0, arguments.seconds),
+        )))
+    else:
+        print(json.dumps(read_state()))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except StateError as error:
+        record_event("battery", "operation_failed", severity="error", outcome="failure", code=2)
+        print(f"cozy-battery: {error}", file=os.sys.stderr)
+        raise SystemExit(2)

@@ -1,0 +1,22 @@
+{
+  "id": "quiet-forest",
+  "name": "Quiet Forest",
+  "description": "Fog green, charcoal, parchment, muted gold, and signal blue",
+  "palette": {
+    "background": "#20292d",
+    "surface": "#2d373b",
+    "surfaceRaised": "#364044",
+    "surfaceHover": "#414b4d",
+    "border": "#69726e",
+    "text": "#e3d0aa",
+    "textMuted": "#9ba296",
+    "barText": "#182124",
+    "accent": "#d8c49d",
+    "sage": "#58d878",
+    "danger": "#e06059",
+    "warning": "#c2a94d",
+    "blue": "#5d87aa",
+    "purple": "#9983a5",
+    "cyan": "#72a6a0"
+  }
+}

@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+from cozy_ipc import IpcError, hypr_json
+
+
+HOME = Path.home()
+CONFIG_ROOT = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
+STATE_DIR = CONFIG_ROOT / "cozy"
+SETUP_STATE = STATE_DIR / "onboarding.json"
+HOST_LINK = STATE_DIR / "host.env"
+DEFAULTS = {
+    "COZY_IDLE_DIM_SECONDS": "300",
+    "COZY_IDLE_LOCK_SECONDS": "600",
+    "COZY_IDLE_DPMS_SECONDS": "660",
+    "COZY_IDLE_SUSPEND_SECONDS": "1800",
+    "COZY_IDLE_SUSPEND_ENABLED": "true",
+}
+WORKSPACE_DEFAULTS = {
+    "COZY_PRIMARY_WORKSPACE_COUNT": "5",
+    "COZY_SINGLE_MONITOR_WORKSPACE_COUNT": "5",
+}
+
+
+class SetupError(RuntimeError):
+    pass
+
+
+def read_env() -> dict[str, str]:
+    values: dict[str, str] = {}
+    try:
+        path = HOST_LINK.resolve(strict=True)
+        for line in path.read_text(encoding="utf-8").splitlines():
+            match = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
+            if match:
+                values[match.group(1)] = match.group(2).strip().strip('"\'')
+    except OSError:
+        pass
+    return values
+
+
+def monitors() -> list[dict[str, object]]:
+    try:
+        payload = hypr_json("monitors", expected_type=list)
+    except IpcError:
+        payload = []
+    if not isinstance(payload, list):
+        return []
+    return [
+        {
+            "name": item.get("name", ""),
+            "description": item.get("description", ""),
+            "focused": bool(item.get("focused", False)),
+            "width": item.get("width", 0),
+            "height": item.get("height", 0),
+            "refreshRate": item.get("refreshRate", 0),
+            "x": item.get("x", 0),
+            "y": item.get("y", 0),
+            "scale": item.get("scale", 1),
+            "availableModes": item.get("availableModes", []),
+        }
+        for item in payload
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    ]
+
+
+def state() -> dict[str, object]:
+    try:
+        value = json.loads(SETUP_STATE.read_text(encoding="utf-8"))
+        if isinstance(value, dict):
+            return value
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {}
+
+
+def atomic_write(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(prefix=f"{path.name}.", dir=path.parent)
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def write_host(updates: dict[str, str]) -> None:
+    try:
+        path = HOST_LINK.resolve(strict=True)
+        original = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise SetupError(f"Could not read the machine-local host configuration: {error}") from error
+
+    lines = original.splitlines()
+    seen: set[str] = set()
+    output: list[str] = []
+    for line in lines:
+        match = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=", line)
+        if match and match.group(1) in updates:
+            key = match.group(1)
+            output.append(f"{key}={updates[key]}")
+            seen.add(key)
+        else:
+            output.append(line)
+    for key, value in updates.items():
+        if key not in seen:
+            output.append(f"{key}={value}")
+    atomic_write(path, "\n".join(output).rstrip() + "\n")
+
+
+def command_status() -> None:
+    values = read_env()
+    stored = state()
+    primary = values.get("COZY_PRIMARY_MONITOR", "")
+    output = {
+        "completed": bool(stored.get("completed", bool(primary))),
+        "primary": primary,
+        "secondary": values.get("COZY_SECONDARY_MONITOR", ""),
+        "monitors": monitors(),
+        "display": {
+            "primaryScale": float(values.get("COZY_PRIMARY_SCALE", "1") or 1),
+            "secondaryScale": float(values.get("COZY_SECONDARY_SCALE", "1") or 1),
+            "primaryPosition": values.get("COZY_PRIMARY_POSITION", "0x0"),
+            "secondaryPosition": values.get("COZY_SECONDARY_POSITION", "auto"),
+        },
+        "workspaces": {
+            "primaryCount": int(values.get("COZY_PRIMARY_WORKSPACE_COUNT", WORKSPACE_DEFAULTS["COZY_PRIMARY_WORKSPACE_COUNT"]) or 5),
+            "singleVisible": int(values.get("COZY_SINGLE_MONITOR_WORKSPACE_COUNT", WORKSPACE_DEFAULTS["COZY_SINGLE_MONITOR_WORKSPACE_COUNT"]) or 5),
+            "total": 10,
+        },
+        "idle": {key: values.get(key, default) for key, default in DEFAULTS.items()},
+    }
+    print(json.dumps(output, separators=(",", ":")))
+
+
+def command_save(args: argparse.Namespace) -> None:
+    available = {str(item["name"]) for item in monitors()}
+    if available and args.primary not in available:
+        raise SetupError("The selected primary monitor is no longer connected")
+    if args.secondary and args.secondary == args.primary:
+        raise SetupError("Primary and secondary monitors must be different")
+    updates = {
+        "COZY_PRIMARY_MONITOR": args.primary,
+        "COZY_SECONDARY_MONITOR": args.secondary,
+        "COZY_IDLE_DIM_SECONDS": str(args.dim),
+        "COZY_IDLE_LOCK_SECONDS": str(args.lock),
+        "COZY_IDLE_DPMS_SECONDS": str(args.dpms),
+        "COZY_IDLE_SUSPEND_SECONDS": str(args.suspend),
+        "COZY_IDLE_SUSPEND_ENABLED": "true" if args.suspend_enabled else "false",
+    }
+    if not (30 <= args.dim < args.lock < args.dpms < args.suspend):
+        raise SetupError("Idle stages must increase and each be at least 30 seconds")
+    write_host(updates)
+    atomic_write(SETUP_STATE, '{"completed":true}\n')
+    idle_helper = Path(__file__).resolve().with_name("cozy-idle")
+    subprocess.run([str(idle_helper), "generate"], check=False, stdout=subprocess.DEVNULL)
+    print(json.dumps({"completed": True, "primary": args.primary, "secondary": args.secondary}))
+
+
+def command_save_display(args: argparse.Namespace) -> None:
+    available = {str(item["name"]) for item in monitors()}
+    if available and args.primary not in available:
+        raise SetupError("The selected primary monitor is no longer connected")
+    if args.secondary and (args.secondary not in available or args.secondary == args.primary):
+        raise SetupError("The selected secondary monitor is invalid")
+    write_host({
+        "COZY_PRIMARY_MONITOR": args.primary,
+        "COZY_SECONDARY_MONITOR": args.secondary,
+        "COZY_PRIMARY_MODE": "preferred",
+        "COZY_SECONDARY_MODE": "preferred",
+        "COZY_PRIMARY_POSITION": args.primary_position,
+        "COZY_SECONDARY_POSITION": args.secondary_position,
+        "COZY_PRIMARY_SCALE": str(args.primary_scale),
+        "COZY_SECONDARY_SCALE": str(args.secondary_scale),
+    })
+    atomic_write(SETUP_STATE, '{"completed":true}\n')
+    print(json.dumps({"completed": True, "primary": args.primary, "secondary": args.secondary}))
+
+
+def command_save_workspaces(args: argparse.Namespace) -> None:
+    if not 1 <= args.primary_count <= 10:
+        raise SetupError("Primary workspace count must be between 1 and 10")
+    if not 1 <= args.single_visible <= 10:
+        raise SetupError("Single-display workspace count must be between 1 and 10")
+    write_host({
+        "COZY_PRIMARY_WORKSPACE_COUNT": str(args.primary_count),
+        "COZY_SINGLE_MONITOR_WORKSPACE_COUNT": str(args.single_visible),
+    })
+    command_status()
+
+
+def command_dismiss() -> None:
+    atomic_write(SETUP_STATE, '{"completed":true}\n')
+    print('{"completed":true}')
+
+
+def command_reset() -> None:
+    atomic_write(SETUP_STATE, '{"completed":false}\n')
+    print('{"completed":false}')
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="cozy-setup")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers.add_parser("status")
+    save = subparsers.add_parser("save")
+    save.add_argument("--primary", required=True)
+    save.add_argument("--secondary", default="")
+    save.add_argument("--dim", type=int, required=True)
+    save.add_argument("--lock", type=int, required=True)
+    save.add_argument("--dpms", type=int, required=True)
+    save.add_argument("--suspend", type=int, required=True)
+    save.add_argument("--suspend-enabled", action=argparse.BooleanOptionalAction, default=True)
+    display = subparsers.add_parser("save-display")
+    display.add_argument("--primary", required=True)
+    display.add_argument("--secondary", default="")
+    display.add_argument("--primary-position", required=True)
+    display.add_argument("--secondary-position", default="auto")
+    display.add_argument("--primary-scale", type=float, required=True)
+    display.add_argument("--secondary-scale", type=float, required=True)
+    workspaces = subparsers.add_parser("save-workspaces")
+    workspaces.add_argument("--primary-count", type=int, required=True)
+    workspaces.add_argument("--single-visible", type=int, required=True)
+    subparsers.add_parser("dismiss")
+    subparsers.add_parser("reset")
+    args = parser.parse_args()
+    if args.command == "status":
+        command_status()
+    elif args.command == "save":
+        command_save(args)
+    elif args.command == "save-display":
+        command_save_display(args)
+    elif args.command == "save-workspaces":
+        command_save_workspaces(args)
+    elif args.command == "dismiss":
+        command_dismiss()
+    else:
+        command_reset()
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except SetupError as error:
+        print(f"cozy-setup: {error}", file=os.sys.stderr)
+        raise SystemExit(2)

@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+from cozy_ipc import IpcError, hypr_json, hypr_reload
+
+HOME = Path.home()
+CONFIG_ROOT = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
+HOST_LINK = CONFIG_ROOT / "cozy/host.env"
+DEFAULTS = {"COZY_KB_LAYOUT": "dk", "COZY_POINTER_SENSITIVITY": "0",
+            "COZY_TOUCHPAD_NATURAL_SCROLL": "true", "COZY_TOUCHPAD_TAP_TO_CLICK": "true"}
+
+class InputError(RuntimeError): pass
+
+def read_env() -> dict[str, str]:
+    values = dict(DEFAULTS)
+    try:
+        for line in HOST_LINK.resolve(strict=True).read_text(encoding="utf-8").splitlines():
+            match = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
+            if match: values[match.group(1)] = match.group(2).strip().strip('"\'')
+    except OSError: pass
+    return values
+
+def devices() -> dict[str, list[dict[str, object]]]:
+    try:
+        value = hypr_json("devices", expected_type=dict)
+    except IpcError: return {"keyboards": [], "mice": [], "touch": []}
+    assert isinstance(value, dict)
+    def compact(items: object) -> list[dict[str, object]]:
+        if not isinstance(items, list): return []
+        return [{"name": item.get("name", ""), "address": item.get("address", ""),
+                 "default": bool(item.get("main", False))} for item in items if isinstance(item, dict)]
+    return {"keyboards": compact(value.get("keyboards")), "mice": compact(value.get("mice")),
+            "touch": compact(value.get("touch", []))}
+
+def atomic_write(path: Path, content: str) -> None:
+    descriptor, name = tempfile.mkstemp(prefix=f"{path.name}.", dir=path.parent)
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(content); handle.flush(); os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally: temporary.unlink(missing_ok=True)
+
+def save(args: argparse.Namespace) -> None:
+    if not re.fullmatch(r"[a-z0-9_-]{2,16}(,[a-z0-9_-]{2,16})*", args.layout):
+        raise InputError("Keyboard layout must be a short XKB layout name")
+    if args.sensitivity not in (-0.5, 0.0, 0.5): raise InputError("Sensitivity must be -0.5, 0, or 0.5")
+    updates = {"COZY_KB_LAYOUT": args.layout, "COZY_POINTER_SENSITIVITY": f"{args.sensitivity:g}",
+               "COZY_TOUCHPAD_NATURAL_SCROLL": str(args.natural_scroll).lower(),
+               "COZY_TOUCHPAD_TAP_TO_CLICK": str(args.tap_to_click).lower()}
+    try:
+        host = HOST_LINK.resolve(strict=True); lines = host.read_text(encoding="utf-8").splitlines()
+    except OSError as error: raise InputError(f"Could not read host settings: {error}") from error
+    output = []; seen = set()
+    for line in lines:
+        match = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=", line)
+        if match and match.group(1) in updates:
+            key = match.group(1); output.append(f"{key}={updates[key]}"); seen.add(key)
+        else: output.append(line)
+    output.extend(f"{key}={value}" for key, value in updates.items() if key not in seen)
+    atomic_write(host, "\n".join(output).rstrip() + "\n")
+    try: hypr_reload(config_only=True)
+    except IpcError: pass
+
+def status() -> dict[str, object]:
+    values = read_env()
+    return {"layout": values["COZY_KB_LAYOUT"], "sensitivity": float(values["COZY_POINTER_SENSITIVITY"]),
+            "natural_scroll": values["COZY_TOUCHPAD_NATURAL_SCROLL"] == "true",
+            "tap_to_click": values["COZY_TOUCHPAD_TAP_TO_CLICK"] == "true", "devices": devices()}
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="cozy-input"); subs = parser.add_subparsers(dest="command", required=True)
+    subs.add_parser("status"); save_parser = subs.add_parser("save")
+    save_parser.add_argument("--layout", required=True); save_parser.add_argument("--sensitivity", type=float, required=True)
+    save_parser.add_argument("--natural-scroll", action=argparse.BooleanOptionalAction, default=True)
+    save_parser.add_argument("--tap-to-click", action=argparse.BooleanOptionalAction, default=True)
+    args = parser.parse_args()
+    if args.command == "save": save(args)
+    print(json.dumps(status(), separators=(",", ":"))); return 0
+
+if __name__ == "__main__":
+    try: raise SystemExit(main())
+    except InputError as error: print(f"cozy-input: {error}", file=sys.stderr); raise SystemExit(2)

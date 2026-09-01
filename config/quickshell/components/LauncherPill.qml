@@ -1,15 +1,17 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import "../theme"
 
-Rectangle {
+StatusPill {
     id: root
 
     signal toggled()
 
     implicitWidth: 26
     implicitHeight: 26
-    radius: 13
-    color: hover.hovered ? Theme.surfaceHover : "transparent"
+    accessibleName: "Application launcher"
+    onActivated: root.toggled()
 
     Item {
         anchors.centerIn: parent
@@ -31,11 +33,9 @@ Rectangle {
                 width: 4
                 height: 4
                 radius: 2
-                color: modelData.warm ? Theme.accent : Theme.sage
+                color: root.barStatusColor(modelData.warm ? Theme.accent : Theme.sage)
             }
         }
     }
 
-    HoverHandler { id: hover }
-    TapHandler { onTapped: root.toggled() }
 }

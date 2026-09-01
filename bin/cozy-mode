@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+readonly CONFIG_ROOT="${XDG_CONFIG_HOME:-${HOME}/.config}"
+readonly STATE_DIR="${CONFIG_ROOT}/cozy"
+readonly STATE_FILE="${STATE_DIR}/mode.json"
+readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+notification_helper() {
+  if command -v cozy-notifications >/dev/null 2>&1; then
+    command -v cozy-notifications
+  else
+    printf '%s\n' "${SCRIPT_DIR}/cozy-notifications"
+  fi
+}
+
+ensure_state() {
+  mkdir -p -- "${STATE_DIR}"
+  if [[ ! -s "${STATE_FILE}" ]] \
+      || ! jq -e '.mode == "cozy" or .mode == "focus" or .mode == "game"' \
+        "${STATE_FILE}" >/dev/null 2>&1; then
+    printf '{"mode":"cozy","quiet_before_mode":false}\n' > "${STATE_FILE}"
+  fi
+}
+
+read_mode() {
+  jq -r '.mode' "${STATE_FILE}"
+}
+
+write_state() {
+  local mode="$1" quiet_before_mode="$2" temporary
+  temporary="$(mktemp "${STATE_DIR}/mode.XXXXXX")"
+  jq -n \
+    --arg mode "${mode}" \
+    --argjson quiet_before_mode "${quiet_before_mode}" \
+    '{mode: $mode, quiet_before_mode: $quiet_before_mode}' > "${temporary}"
+  mv -- "${temporary}" "${STATE_FILE}"
+}
+
+hypr_keyword() {
+  local option="$1" value="$2" first second third expression
+  [[ "${value}" =~ ^(true|false|-?[0-9]+([.][0-9]+)?)$ ]] || return 1
+  IFS=: read -r first second third <<<"${option}"
+  if [[ -n "${first}" && -n "${second}" && -z "${third}" ]]; then
+    expression="hl.config({ ${first} = { ${second} = ${value} } })"
+  elif [[ -n "${first}" && -n "${second}" && -n "${third}" ]]; then
+    expression="hl.config({ ${first} = { ${second} = { ${third} = ${value} } } })"
+  else
+    return 1
+  fi
+  hyprctl eval "${expression}" >/dev/null 2>&1 || return 1
+}
+
+interface_rounding() {
+  local style_file="${STATE_DIR}/style.json" value
+  value="$(jq -r '.tokens.windowRounding // 8' "${style_file}" 2>/dev/null || printf 8)"
+  [[ "${value}" =~ ^[0-9]+$ ]] || value=8
+  printf '%s\n' "${value}"
+}
+
+interface_top_inset() {
+  local style_file="${STATE_DIR}/style.json" value
+  value="$(jq -r '.tokens.windowTopInset // 0' "${style_file}" 2>/dev/null || printf 0)"
+  [[ "${value}" =~ ^[0-9]+$ ]] || value=0
+  printf '%s\n' "${value}"
+}
+
+apply_outer_gaps() {
+  local base="$1" inset="$2" top expression
+  top=$((base + inset))
+  expression="hl.config({ general = { gaps_out = { top = ${top}, right = ${base}, bottom = ${base}, left = ${base} } } })"
+  hyprctl eval "${expression}" >/dev/null 2>&1 || return 1
+}
+
+apply_hypr_mode() {
+  local mode="$1" failed=false rounding top_inset
+  rounding="$(interface_rounding)"
+  top_inset="$(interface_top_inset)"
+
+  command -v hyprctl >/dev/null 2>&1 || return 0
+  [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] || return 0
+
+  if [[ "${mode}" == "focus" ]]; then
+    hypr_keyword general:gaps_in 2 || failed=true
+    apply_outer_gaps 4 "${top_inset}" || failed=true
+    hypr_keyword decoration:rounding "${rounding}" || failed=true
+    hypr_keyword decoration:inactive_opacity 0.99 || failed=true
+    hypr_keyword decoration:shadow:range 8 || failed=true
+    hypr_keyword decoration:blur:enabled true || failed=true
+    hypr_keyword animations:enabled false || failed=true
+  elif [[ "${mode}" == "game" ]]; then
+    hypr_keyword general:gaps_in 0 || failed=true
+    apply_outer_gaps 0 0 || failed=true
+    hypr_keyword general:allow_tearing true || failed=true
+    hypr_keyword decoration:rounding 0 || failed=true
+    hypr_keyword decoration:inactive_opacity 1.0 || failed=true
+    hypr_keyword decoration:shadow:enabled false || failed=true
+    hypr_keyword decoration:blur:enabled false || failed=true
+    hypr_keyword animations:enabled false || failed=true
+  else
+    hypr_keyword general:gaps_in 4 || failed=true
+    apply_outer_gaps 8 "${top_inset}" || failed=true
+    hypr_keyword general:allow_tearing false || failed=true
+    hypr_keyword decoration:rounding "${rounding}" || failed=true
+    hypr_keyword decoration:inactive_opacity 0.96 || failed=true
+    hypr_keyword decoration:shadow:enabled true || failed=true
+    hypr_keyword decoration:shadow:range 18 || failed=true
+    hypr_keyword decoration:blur:enabled true || failed=true
+    hypr_keyword animations:enabled true || failed=true
+  fi
+
+  if [[ "${failed}" == true ]]; then
+    printf 'Some Hyprland mode settings could not be applied.\n' >&2
+  fi
+}
+
+set_mode() {
+  local requested="$1" current quiet_before_mode quiet_now helper
+
+  case "${requested}" in
+    cozy|focus|game) ;;
+    *) printf 'Expected cozy, focus, or game.\n' >&2; return 2 ;;
+  esac
+
+  if [[ "${COZY_GAME_AUTO:-0}" != 1 && -x "${SCRIPT_DIR}/cozy-game-auto" ]]; then
+    "${SCRIPT_DIR}/cozy-game-auto" manual "${requested}" >/dev/null 2>&1 || true
+  fi
+
+  current="$(read_mode)"
+  quiet_before_mode="$(jq -r '.quiet_before_mode // .quiet_before_focus // false' "${STATE_FILE}")"
+  helper="$(notification_helper)"
+
+  if [[ "${requested}" != "cozy" && "${current}" == "cozy" ]]; then
+    quiet_now=false
+    if [[ -x "${helper}" && "$("${helper}" get 2>/dev/null || true)" == "on" ]]; then
+      quiet_now=true
+    fi
+    quiet_before_mode="${quiet_now}"
+  fi
+
+  write_state "${requested}" "${quiet_before_mode}"
+  apply_hypr_mode "${requested}"
+
+  if [[ -x "${helper}" ]]; then
+    if [[ "${requested}" == "focus" || "${requested}" == "game" ]]; then
+      "${helper}" set on >/dev/null
+    elif [[ "${current}" == "focus" || "${current}" == "game" ]]; then
+      "${helper}" set "$( [[ "${quiet_before_mode}" == true ]] && printf on || printf off )" >/dev/null
+    fi
+  fi
+
+  printf '%s\n' "${requested}"
+}
+
+run_game() {
+  local previous exit_code
+
+  (($# > 0)) || {
+    printf 'Expected a command after cozy-mode run.\n' >&2
+    return 2
+  }
+
+  previous="$(read_mode)"
+  set_mode game >/dev/null
+
+  trap 'set_mode "${previous}" >/dev/null || true' EXIT HUP INT TERM
+  set +e
+  "$@"
+  exit_code=$?
+  set -e
+  trap - EXIT HUP INT TERM
+  set_mode "${previous}" >/dev/null
+  return "${exit_code}"
+}
+
+ensure_state
+
+case "${1:-}" in
+  get)
+    read_mode
+    ;;
+  set)
+    set_mode "${2:-}"
+    ;;
+  toggle-focus)
+    if [[ "$(read_mode)" == "focus" ]]; then
+      set_mode cozy
+    else
+      set_mode focus
+    fi
+    ;;
+  toggle-game)
+    if [[ "$(read_mode)" == "game" ]]; then
+      set_mode cozy
+    else
+      set_mode game
+    fi
+    ;;
+  run)
+    shift
+    run_game "$@"
+    ;;
+  apply)
+    current="$(read_mode)"
+    apply_hypr_mode "${current}"
+    if [[ "${current}" == "focus" || "${current}" == "game" ]]; then
+      helper="$(notification_helper)"
+      [[ ! -x "${helper}" ]] || "${helper}" set on >/dev/null
+    fi
+    printf '%s\n' "${current}"
+    ;;
+  -h|--help)
+    printf 'Usage: cozy-mode <get|set MODE|toggle-focus|toggle-game|run COMMAND...|apply>\n'
+    ;;
+  *)
+    printf 'Usage: cozy-mode <get|set MODE|toggle-focus|toggle-game|run COMMAND...|apply>\n' >&2
+    exit 2
+    ;;
+esac

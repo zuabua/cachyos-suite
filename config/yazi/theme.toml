@@ -1,0 +1,68 @@
+#:schema https://yazi-rs.github.io/schemas/theme.json
+
+[app]
+overall = { bg = "#171416" }
+
+[mgr]
+cwd = { fg = "#d08b68", bold = true }
+hovered = { fg = "#171416", bg = "#d08b68", bold = true }
+preview_hovered = { underline = true }
+find_keyword = { fg = "#d6aa72", bold = true }
+find_position = { fg = "#86a4b6", italic = true }
+symlink_target = { fg = "#83aaa4", italic = true }
+marker_copied = { fg = "#9caf88", bg = "#9caf88" }
+marker_cut = { fg = "#d47772", bg = "#d47772" }
+marker_marked = { fg = "#86a4b6", bg = "#86a4b6" }
+marker_selected = { fg = "#d08b68", bg = "#d08b68" }
+count_copied = { fg = "#171416", bg = "#9caf88" }
+count_cut = { fg = "#171416", bg = "#d47772" }
+count_selected = { fg = "#171416", bg = "#d08b68" }
+border_symbol = "│"
+border_style = { fg = "#5f5150" }
+
+[indicator]
+parent = { fg = "#5f5150" }
+current = { fg = "#d08b68" }
+preview = { fg = "#9caf88" }
+
+[tabs]
+active = { fg = "#171416", bg = "#d08b68", bold = true }
+inactive = { fg = "#b9aaa0", bg = "#2b2528" }
+
+[mode]
+normal_main = { fg = "#171416", bg = "#d08b68", bold = true }
+normal_alt = { fg = "#d08b68", bg = "#2b2528" }
+select_main = { fg = "#171416", bg = "#9caf88", bold = true }
+select_alt = { fg = "#9caf88", bg = "#2b2528" }
+unset_main = { fg = "#171416", bg = "#d47772", bold = true }
+unset_alt = { fg = "#d47772", bg = "#2b2528" }
+
+[status]
+overall = { fg = "#b9aaa0", bg = "#171416" }
+sep_left = { open = "", close = "" }
+sep_right = { open = "", close = "" }
+progress_label = { fg = "#f3e9dc", bold = true }
+progress_normal = { fg = "#d08b68", bg = "#2b2528" }
+progress_error = { fg = "#d47772", bg = "#2b2528" }
+
+[which]
+cols = 3
+mask = { bg = "#171416" }
+cand = { fg = "#86a4b6" }
+rest = { fg = "#665b5c" }
+desc = { fg = "#b9aaa0" }
+separator = "  "
+separator_style = { fg = "#5f5150" }
+
+[confirm]
+border = { fg = "#d08b68" }
+title = { fg = "#f3e9dc", bold = true }
+content = { fg = "#b9aaa0" }
+list = { fg = "#f3e9dc" }
+btn_yes = { fg = "#171416", bg = "#d47772", bold = true }
+btn_no = { fg = "#171416", bg = "#9caf88", bold = true }
+
+[notify]
+title_info = { fg = "#86a4b6" }
+title_warn = { fg = "#d6aa72" }
+title_error = { fg = "#d47772" }

@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from cozy_log import EventLog
+from cozy_state import StateError
+
+
+def compact(value: object) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Inspect privacy-safe Cozy events")
+    commands = parser.add_subparsers(dest="command", required=True)
+    status = commands.add_parser("status")
+    status.add_argument("--json", action="store_true")
+    listing = commands.add_parser("list")
+    listing.add_argument("--limit", type=int, default=20)
+    listing.add_argument("--json", action="store_true")
+    commands.add_parser("clear")
+    arguments = parser.parse_args()
+    event_log = EventLog()
+
+    if arguments.command == "clear":
+        event_log.clear()
+        print("Cozy diagnostic events cleared.")
+        return 0
+    if arguments.command == "status":
+        summary = event_log.summary()
+        if arguments.json:
+            print(compact(summary))
+        else:
+            print(f"Events: {summary['total']} retained (maximum 256 for 14 days)")
+            print(f"Latest: {summary['latest_event'] or 'none'}")
+            severities = summary["by_severity"]
+            print("Severity: " + (", ".join(
+                f"{name}={count}" for name, count in severities.items()
+            ) or "none"))
+        return 0
+
+    if arguments.limit < 0:
+        parser.error("--limit must be zero or greater")
+    events = event_log.events(arguments.limit)
+    if arguments.json:
+        print(compact(events))
+    elif not events:
+        print("No Cozy diagnostic events.")
+    else:
+        for value in events:
+            details = [str(value["severity"]), f"{value['component']}.{value['event']}"]
+            if "outcome" in value:
+                details.append(str(value["outcome"]))
+            if "code" in value:
+                details.append(f"code={value['code']}")
+            print(f"{value['at']}  " + "  ".join(details))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except StateError as error:
+        print(f"cozy-log: {error}", file=sys.stderr)
+        raise SystemExit(2)

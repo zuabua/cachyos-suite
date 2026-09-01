@@ -1,0 +1,2073 @@
+#!/usr/bin/env python3
+
+"""Encrypted, explicit-source personal backups through Restic and Backblaze B2."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import fcntl
+import getpass
+import hashlib
+import json
+import math
+import os
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path, PurePosixPath
+from typing import Any
+from urllib.parse import urlparse
+
+from cozy_state import JsonStore, StateError, ensure_directory
+from cozy_notify import NotificationRequest, deliver_best_effort
+
+
+HOME = Path.home().resolve()
+CONFIG_ROOT = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
+STATE_PATH = CONFIG_ROOT / "cozy" / "protect.json"
+STATE_ROOT = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local" / "state"))
+OPERATION_PATH = STATE_ROOT / "cozy-desktop" / "protect-operation.json"
+RUNTIME_ROOT = Path(os.environ.get("XDG_RUNTIME_DIR", f"/tmp/cozy-{os.getuid()}"))
+OPERATION_LOCK_PATH = RUNTIME_ROOT / "cozy-protect-operation.lock"
+DAEMON_LOCK_PATH = RUNTIME_ROOT / "cozy-protect-daemon.lock"
+PROFILE = "default"
+MAX_SETUP_BYTES = 32 * 1024
+MAX_BACKEND_OUTPUT = 16 * 1024 * 1024
+BUCKET_PATTERN = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9.-]{4,61}[a-zA-Z0-9]$")
+PREFIX_PATTERN = re.compile(r"^[A-Za-z0-9._/-]{1,180}$")
+SNAPSHOT_PATTERN = re.compile(r"^[a-fA-F0-9]{8,64}$")
+SECRET_KINDS = ("b2-application-key", "repository-password")
+SCHEDULE_INTERVALS = {
+    "off": 0,
+    "hourly": 60 * 60,
+    "daily": 24 * 60 * 60,
+    "weekly": 7 * 24 * 60 * 60,
+}
+SCHEDULE_RETRY_SECONDS = 15 * 60
+RETENTION_FIELDS = {
+    "keepHourly": "--keep-hourly",
+    "keepDaily": "--keep-daily",
+    "keepWeekly": "--keep-weekly",
+    "keepMonthly": "--keep-monthly",
+    "keepYearly": "--keep-yearly",
+}
+RETENTION_LIMIT_MAX = 10_000
+RESTORE_SPACE_RESERVE = 16 * 1024 * 1024
+
+
+class ProtectError(RuntimeError):
+    """A user-facing failure that must never contain backend or secret output."""
+
+
+class OperationBusyError(ProtectError):
+    """Another process owns the single mutating Restic operation slot."""
+
+
+def default_schedule() -> dict[str, object]:
+    return {
+        "frequency": "off",
+        "enabledAt": None,
+        "lastAttemptAt": None,
+        "lastSuccessAt": None,
+        "lastOutcome": "never",
+    }
+
+
+def default_retention() -> dict[str, object]:
+    return {
+        "enabled": False,
+        "keepHourly": 24,
+        "keepDaily": 7,
+        "keepWeekly": 5,
+        "keepMonthly": 12,
+        "keepYearly": 3,
+        "lastRunAt": None,
+        "lastOutcome": "never",
+    }
+
+
+def default_state() -> dict[str, object]:
+    return {
+        "version": 1,
+        "configured": False,
+        "endpoint": "",
+        "bucket": "",
+        "repositoryPath": "cozy/restic",
+        "keyId": "",
+        "sources": [],
+        "schedule": default_schedule(),
+        "retention": default_retention(),
+    }
+
+
+def normalize_state(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise ValueError("backup state is not an object")
+    version = value.get("version")
+    if version != 1:
+        raise ValueError("unsupported backup state version")
+    sources_value = value.get("sources", [])
+    if not isinstance(sources_value, list):
+        raise ValueError("backup sources are not a list")
+    sources: list[str] = []
+    for source in sources_value:
+        normalized = normalize_relative_path(source)
+        if normalized not in sources:
+            sources.append(normalized)
+    configured = value.get("configured") is True
+    endpoint = str(value.get("endpoint", ""))
+    bucket = str(value.get("bucket", ""))
+    repository_path = str(value.get("repositoryPath", "cozy/restic"))
+    key_id = str(value.get("keyId", ""))
+    raw_schedule = value.get("schedule", default_schedule())
+    if not isinstance(raw_schedule, dict):
+        raise ValueError("backup schedule is not an object")
+    schedule = default_schedule()
+    frequency = raw_schedule.get("frequency", "off")
+    if frequency not in SCHEDULE_INTERVALS:
+        raise ValueError("backup schedule frequency is invalid")
+    schedule["frequency"] = frequency
+    for field in ("enabledAt", "lastAttemptAt", "lastSuccessAt"):
+        item = raw_schedule.get(field)
+        if item is not None and (not isinstance(item, int) or isinstance(item, bool) or item < 0):
+            raise ValueError("backup schedule timestamp is invalid")
+        schedule[field] = item
+    outcome = raw_schedule.get("lastOutcome", "never")
+    if outcome not in ("never", "success", "failure", "skipped"):
+        raise ValueError("backup schedule outcome is invalid")
+    schedule["lastOutcome"] = outcome
+    raw_retention = value.get("retention", default_retention())
+    if not isinstance(raw_retention, dict):
+        raise ValueError("backup retention policy is not an object")
+    retention = default_retention()
+    retention["enabled"] = raw_retention.get("enabled") is True
+    for field in RETENTION_FIELDS:
+        item = raw_retention.get(field, retention[field])
+        if (
+            not isinstance(item, int) or isinstance(item, bool)
+            or item < 0 or item > RETENTION_LIMIT_MAX
+        ):
+            raise ValueError("backup retention count is invalid")
+        retention[field] = item
+    if not any(int(retention[field]) > 0 for field in RETENTION_FIELDS):
+        raise ValueError("backup retention policy cannot remove every snapshot")
+    last_run = raw_retention.get("lastRunAt")
+    if last_run is not None and (
+        not isinstance(last_run, int) or isinstance(last_run, bool) or last_run < 0
+    ):
+        raise ValueError("backup retention timestamp is invalid")
+    retention["lastRunAt"] = last_run
+    retention_outcome = raw_retention.get("lastOutcome", "never")
+    if retention_outcome not in ("never", "noop", "success", "failure"):
+        raise ValueError("backup retention outcome is invalid")
+    retention["lastOutcome"] = retention_outcome
+    if configured:
+        validate_destination(endpoint, bucket, repository_path, key_id)
+    return {
+        "version": 1,
+        "configured": configured,
+        "endpoint": endpoint,
+        "bucket": bucket,
+        "repositoryPath": repository_path,
+        "keyId": key_id,
+        "sources": sources,
+        "schedule": schedule,
+        "retention": retention,
+    }
+
+
+STATE_STORE = JsonStore(
+    STATE_PATH,
+    default_state,
+    expected_type=dict,
+    strict=True,
+    normalizer=normalize_state,
+)
+
+
+def default_operation() -> dict[str, object]:
+    return {
+        "version": 1,
+        "running": False,
+        "operation": "",
+        "phase": "",
+        "startedAt": None,
+        "updatedAt": None,
+        "completedAt": None,
+        "outcome": "idle",
+        "percentDone": 0.0,
+        "filesDone": 0,
+        "totalFiles": 0,
+        "bytesDone": 0,
+        "totalBytes": 0,
+        "secondsRemaining": None,
+    }
+
+
+def normalize_operation(value: object) -> dict[str, object]:
+    if not isinstance(value, dict) or value.get("version") != 1:
+        raise ValueError("invalid backup operation state")
+    result = default_operation()
+    result["running"] = value.get("running") is True
+    operation = value.get("operation", "")
+    if operation not in ("", "backup", "restore", "check", "cleanup"):
+        raise ValueError("invalid backup operation kind")
+    result["operation"] = operation
+    phase = value.get("phase", "")
+    if phase not in ("", "downloading", "placing"):
+        raise ValueError("invalid backup operation phase")
+    result["phase"] = phase
+    outcome = value.get("outcome", "idle")
+    if outcome not in ("idle", "running", "success", "failure"):
+        raise ValueError("invalid backup operation outcome")
+    result["outcome"] = outcome
+    for field in ("startedAt", "updatedAt", "completedAt"):
+        item = value.get(field)
+        if item is not None and (not isinstance(item, int) or isinstance(item, bool) or item < 0):
+            raise ValueError("invalid backup operation timestamp")
+        result[field] = item
+    for field in ("filesDone", "totalFiles", "bytesDone", "totalBytes"):
+        item = value.get(field, 0)
+        if not isinstance(item, int) or isinstance(item, bool) or item < 0:
+            raise ValueError("invalid backup operation counter")
+        result[field] = item
+    percent = value.get("percentDone", 0.0)
+    if not isinstance(percent, (int, float)) or isinstance(percent, bool):
+        raise ValueError("invalid backup progress percentage")
+    result["percentDone"] = max(0.0, min(1.0, float(percent)))
+    remaining = value.get("secondsRemaining")
+    if remaining is not None and (
+        not isinstance(remaining, (int, float)) or isinstance(remaining, bool) or remaining < 0
+    ):
+        raise ValueError("invalid backup remaining time")
+    result["secondsRemaining"] = None if remaining is None else int(remaining)
+    return result
+
+
+OPERATION_STORE = JsonStore(
+    OPERATION_PATH,
+    default_operation,
+    expected_type=dict,
+    strict=False,
+    normalizer=normalize_operation,
+)
+
+
+def now_epoch() -> int:
+    override = os.environ.get("COZY_PROTECT_NOW")
+    if override is not None:
+        try:
+            return max(0, int(override))
+        except ValueError as error:
+            raise ProtectError("The backup clock override is invalid.") from error
+    return int(time.time())
+
+
+def write_operation(value: dict[str, object]) -> None:
+    try:
+        OPERATION_STORE.write(value)
+    except (StateError, ValueError) as error:
+        raise ProtectError("Backup progress state could not be saved.") from error
+
+
+def read_operation() -> dict[str, object]:
+    try:
+        value = OPERATION_STORE.read()
+    except (StateError, ValueError) as error:
+        raise ProtectError("Backup progress state could not be read.") from error
+    if value.get("running") is True:
+        try:
+            descriptor = open_lock(OPERATION_LOCK_PATH, blocking=False)
+        except OperationBusyError:
+            return value
+        completed = now_epoch()
+        value.update({
+            "running": False,
+            "updatedAt": completed,
+            "completedAt": completed,
+            "outcome": "failure",
+        })
+        try:
+            write_operation(value)
+        finally:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_UN)
+            finally:
+                os.close(descriptor)
+    return value
+
+
+def open_lock(path: Path, *, blocking: bool) -> int:
+    try:
+        ensure_directory(path.parent)
+        descriptor = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+        os.fchmod(descriptor, 0o600)
+        flags = fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB)
+        fcntl.flock(descriptor, flags)
+        return descriptor
+    except BlockingIOError as error:
+        if 'descriptor' in locals():
+            os.close(descriptor)
+        raise OperationBusyError("Another backup operation is already running.") from error
+    except (OSError, StateError) as error:
+        if 'descriptor' in locals():
+            os.close(descriptor)
+        raise ProtectError("The backup operation lock could not be acquired.") from error
+
+
+@contextmanager
+def operation_status(kind: str):
+    descriptor = open_lock(OPERATION_LOCK_PATH, blocking=False)
+    started = now_epoch()
+    state = default_operation()
+    state.update({
+        "running": True,
+        "operation": kind,
+        "startedAt": started,
+        "updatedAt": started,
+        "outcome": "running",
+    })
+    write_operation(state)
+    last_write = [0.0]
+
+    def update(value: dict[str, object], *, force: bool = False) -> None:
+        monotonic = time.monotonic()
+        if not force and monotonic - last_write[0] < 0.5:
+            return
+        for field in (
+            "percentDone", "filesDone", "totalFiles", "bytesDone",
+            "totalBytes", "secondsRemaining", "phase",
+        ):
+            if field in value:
+                state[field] = value[field]
+        state["updatedAt"] = now_epoch()
+        write_operation(state)
+        last_write[0] = monotonic
+
+    try:
+        yield update
+    except Exception:
+        completed = now_epoch()
+        state.update({
+            "running": False,
+            "updatedAt": completed,
+            "completedAt": completed,
+            "outcome": "failure",
+        })
+        write_operation(state)
+        raise
+    else:
+        completed = now_epoch()
+        state.update({
+            "running": False,
+            "updatedAt": completed,
+            "completedAt": completed,
+            "outcome": "success",
+            "percentDone": 1.0,
+            "secondsRemaining": 0,
+        })
+        write_operation(state)
+    finally:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+                os.close(descriptor)
+
+
+@contextmanager
+def operation_lock():
+    """Serialize a short repository read without publishing misleading progress."""
+    descriptor = open_lock(OPERATION_LOCK_PATH, blocking=False)
+    try:
+        yield
+    finally:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+            os.close(descriptor)
+
+
+def read_state() -> dict[str, object]:
+    try:
+        return STATE_STORE.read()
+    except (StateError, ValueError) as error:
+        raise ProtectError(str(error)) from error
+
+
+def write_state(value: dict[str, object]) -> None:
+    try:
+        STATE_STORE.write(value)
+    except (StateError, ValueError) as error:
+        raise ProtectError(str(error)) from error
+
+
+def executable(environment_name: str, fallback: str) -> str | None:
+    configured = os.environ.get(environment_name)
+    if configured:
+        return shutil.which(configured) if os.sep not in configured else (
+            configured if os.access(configured, os.X_OK) else None
+        )
+    return shutil.which(fallback)
+
+
+def require_executable(environment_name: str, fallback: str, label: str) -> str:
+    candidate = executable(environment_name, fallback)
+    if candidate is None:
+        raise ProtectError(f"{label} is unavailable. Install the required package first.")
+    return candidate
+
+
+def read_setup_payload() -> dict[str, str]:
+    raw = sys.stdin.buffer.read(MAX_SETUP_BYTES + 1)
+    if len(raw) > MAX_SETUP_BYTES:
+        raise ProtectError("Setup input is too large.")
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ProtectError("Setup requires one valid JSON object on standard input.") from error
+    if not isinstance(value, dict):
+        raise ProtectError("Setup input must be a JSON object.")
+    allowed = {
+        "endpoint", "bucket", "repository_path", "key_id",
+        "application_key", "repository_password",
+    }
+    unknown = set(value) - allowed
+    if unknown:
+        raise ProtectError("Setup input contains unsupported fields.")
+    result: dict[str, str] = {}
+    for key in allowed:
+        item = value.get(key, "")
+        if not isinstance(item, str):
+            raise ProtectError("Every setup field must be text.")
+        result[key] = item.strip() if key != "repository_password" else item
+    result["repository_path"] = result["repository_path"] or "cozy/restic"
+    return result
+
+
+def read_interactive_payload(*, initialize: bool) -> dict[str, str]:
+    print("Enter the Backblaze B2 repository details.", file=sys.stderr)
+    payload = {
+        "endpoint": input("B2 S3 endpoint: ").strip(),
+        "bucket": input("Existing bucket name: ").strip(),
+        "repository_path": input("Repository path [cozy/restic]: ").strip() or "cozy/restic",
+        "key_id": input("Application-key ID: ").strip(),
+        "application_key": getpass.getpass("Secret application key: ").strip(),
+        "repository_password": "",
+    }
+    if initialize:
+        payload["repository_password"] = getpass.getpass(
+            "Repository password [leave empty to generate]: "
+        )
+    else:
+        payload["repository_password"] = getpass.getpass("Repository password: ")
+    return payload
+
+
+def read_recovery_payload(path_value: str) -> dict[str, str]:
+    path = Path(path_value).expanduser()
+    try:
+        information = path.lstat()
+    except OSError as error:
+        raise ProtectError("The recovery record could not be opened.") from error
+    if (
+        not stat.S_ISREG(information.st_mode)
+        or stat.S_ISLNK(information.st_mode)
+        or information.st_uid != os.getuid()
+        or stat.S_IMODE(information.st_mode) & 0o077
+        or information.st_size > MAX_SETUP_BYTES
+    ):
+        raise ProtectError("The recovery record must be a private file owned by the current user.")
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ProtectError("The recovery record is invalid.") from error
+    if not isinstance(value, dict) or value.get("version") != 1:
+        raise ProtectError("The recovery record is invalid.")
+    fields = {
+        "endpoint": "endpoint",
+        "bucket": "bucket",
+        "repository_path": "repositoryPath",
+        "key_id": "keyId",
+        "application_key": "applicationKey",
+        "repository_password": "repositoryPassword",
+    }
+    payload: dict[str, str] = {}
+    for target, source in fields.items():
+        item = value.get(source)
+        if not isinstance(item, str):
+            raise ProtectError("The recovery record is invalid.")
+        payload[target] = item
+    return payload
+
+
+def validate_destination(endpoint: str, bucket: str, prefix: str, key_id: str) -> None:
+    parsed = urlparse(endpoint)
+    host = parsed.hostname or ""
+    if (
+        parsed.scheme != "https"
+        or parsed.path not in ("", "/")
+        or parsed.params or parsed.query or parsed.fragment
+        or not host.startswith("s3.")
+        or not host.endswith(".backblazeb2.com")
+    ):
+        raise ProtectError("Use the HTTPS S3 endpoint shown for the Backblaze B2 bucket.")
+    if BUCKET_PATTERN.fullmatch(bucket) is None or ".." in bucket:
+        raise ProtectError("The Backblaze bucket name is invalid.")
+    if (
+        PREFIX_PATTERN.fullmatch(prefix) is None
+        or prefix.startswith("/") or prefix.endswith("/")
+        or any(part in ("", ".", "..") for part in prefix.split("/"))
+    ):
+        raise ProtectError("The repository path is invalid.")
+    if not key_id or len(key_id) > 200 or any(character.isspace() for character in key_id):
+        raise ProtectError("The Backblaze application-key ID is invalid.")
+
+
+def validate_setup_payload(payload: dict[str, str], *, generated: bool) -> None:
+    validate_destination(
+        payload["endpoint"], payload["bucket"],
+        payload["repository_path"], payload["key_id"],
+    )
+    application_key = payload["application_key"]
+    if not application_key or len(application_key) > 512 or any(
+        character.isspace() for character in application_key
+    ):
+        raise ProtectError("The Backblaze application key is invalid.")
+    password = payload["repository_password"]
+    if not generated and (len(password) < 16 or len(password) > 1024):
+        raise ProtectError("The repository password must contain 16 to 1024 characters.")
+
+
+def repository_url(state: dict[str, object]) -> str:
+    endpoint = str(state["endpoint"]).rstrip("/")
+    return f"s3:{endpoint}/{state['bucket']}/{state['repositoryPath']}"
+
+
+def clean_restic_environment(
+    state: dict[str, object], application_key: str, repository_password: str,
+) -> dict[str, str]:
+    environment = dict(os.environ)
+    for name in (
+        "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+        "AWS_PROFILE", "AWS_SHARED_CREDENTIALS_FILE", "RESTIC_PASSWORD",
+        "RESTIC_PASSWORD_FILE", "RESTIC_PASSWORD_COMMAND", "RESTIC_REPOSITORY",
+        "RESTIC_REPOSITORY_FILE",
+    ):
+        environment.pop(name, None)
+    environment.update({
+        "AWS_ACCESS_KEY_ID": str(state["keyId"]),
+        "AWS_SECRET_ACCESS_KEY": application_key,
+        "RESTIC_PASSWORD": repository_password,
+        "RESTIC_REPOSITORY": repository_url(state),
+    })
+    host = urlparse(str(state["endpoint"])).hostname or ""
+    if host.startswith("s3.") and host.endswith(".backblazeb2.com"):
+        environment["AWS_DEFAULT_REGION"] = host[3:-len(".backblazeb2.com")]
+    return environment
+
+
+def run_restic(
+    state: dict[str, object], arguments: list[str],
+    application_key: str, repository_password: str,
+    *, cwd: Path | None = None,
+) -> subprocess.CompletedProcess[str]:
+    restic = require_executable("COZY_PROTECT_RESTIC", "restic", "Restic")
+    result = subprocess.run(
+        [restic, *arguments],
+        cwd=cwd,
+        env=clean_restic_environment(state, application_key, repository_password),
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if len(result.stdout) > MAX_BACKEND_OUTPUT:
+        raise ProtectError("Restic returned more data than Cozy can safely process.")
+    return result
+
+
+def run_backup_stream(
+    state: dict[str, object], sources: list[str],
+    application_key: str, repository_password: str,
+    update: Any,
+) -> tuple[int, dict[str, object]]:
+    restic = require_executable("COZY_PROTECT_RESTIC", "restic", "Restic")
+    environment = clean_restic_environment(
+        state, application_key, repository_password,
+    )
+    environment["RESTIC_PROGRESS_FPS"] = "2"
+    summary: dict[str, object] = {}
+    observed_bytes = 0
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as errors:
+        try:
+            process = subprocess.Popen(
+                [restic, "backup", "--json", "--tag", "cozy-protect", "--", *sources],
+                cwd=HOME,
+                env=environment,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=errors,
+            )
+        except OSError as error:
+            raise ProtectError("Restic could not start the backup.") from error
+        assert process.stdout is not None
+        for line in process.stdout:
+            observed_bytes += len(line.encode("utf-8"))
+            if observed_bytes > MAX_BACKEND_OUTPUT:
+                process.terminate()
+                process.wait()
+                raise ProtectError("Restic returned more data than Cozy can safely process.")
+            try:
+                value = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(value, dict):
+                continue
+            if value.get("message_type") == "status":
+                progress = {
+                    target: value[source] for target, source in (
+                        ("percentDone", "percent_done"),
+                        ("filesDone", "files_done"),
+                        ("totalFiles", "total_files"),
+                        ("bytesDone", "bytes_done"),
+                        ("totalBytes", "total_bytes"),
+                        ("secondsRemaining", "seconds_remaining"),
+                    ) if source in value
+                }
+                update(progress)
+            elif value.get("message_type") == "summary":
+                summary = {
+                    key: value[key] for key in (
+                        "snapshot_id", "files_new", "files_changed", "files_unmodified",
+                        "dirs_new", "dirs_changed", "dirs_unmodified", "data_added",
+                        "total_files_processed", "total_bytes_processed", "total_duration",
+                    ) if key in value
+                }
+                update({
+                    "percentDone": 1.0,
+                    "filesDone": int(value.get("total_files_processed", 0)),
+                    "totalFiles": int(value.get("total_files_processed", 0)),
+                    "bytesDone": int(value.get("total_bytes_processed", 0)),
+                    "totalBytes": int(value.get("total_bytes_processed", 0)),
+                    "secondsRemaining": 0,
+                }, force=True)
+        return process.wait(), summary
+
+
+def run_restore_stream(
+    state: dict[str, object], arguments: list[str],
+    application_key: str, repository_password: str, update: Any,
+) -> int:
+    restic = require_executable("COZY_PROTECT_RESTIC", "restic", "Restic")
+    environment = clean_restic_environment(
+        state, application_key, repository_password,
+    )
+    environment["RESTIC_PROGRESS_FPS"] = "2"
+    observed_bytes = 0
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as errors:
+        try:
+            process = subprocess.Popen(
+                [restic, "restore", "--json", *arguments],
+                env=environment,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=errors,
+            )
+        except OSError as error:
+            raise ProtectError("Restic could not start the restore.") from error
+        assert process.stdout is not None
+        for line in process.stdout:
+            observed_bytes += len(line.encode("utf-8"))
+            if observed_bytes > MAX_BACKEND_OUTPUT:
+                process.terminate()
+                process.wait()
+                raise ProtectError("Restic returned more data than Cozy can safely process.")
+            try:
+                value = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(value, dict) or value.get("message_type") not in (
+                "status", "summary",
+            ):
+                continue
+            try:
+                files_done = max(0, int(value.get("files_restored", 0))) + max(
+                    0, int(value.get("files_skipped", 0))
+                )
+                bytes_done = max(0, int(value.get("bytes_restored", 0))) + max(
+                    0, int(value.get("bytes_skipped", 0))
+                )
+                total_files = max(0, int(value.get("total_files", 0)))
+                total_bytes = max(0, int(value.get("total_bytes", 0)))
+                percent = float(value.get(
+                    "percent_done",
+                    1.0 if value.get("message_type") == "summary" else 0.0,
+                ))
+                elapsed = float(value.get("seconds_elapsed", 0.0))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(percent) or not math.isfinite(elapsed):
+                continue
+            remaining: int | None = None
+            if 0.0 < percent < 1.0 and elapsed > 0:
+                remaining = max(0, int(elapsed * (1.0 - percent) / percent))
+            reported_percent = max(0.0, min(1.0, percent))
+            if reported_percent >= 1.0:
+                reported_percent = 0.99
+            update({
+                "phase": "downloading",
+                "percentDone": reported_percent,
+                "filesDone": files_done,
+                "totalFiles": total_files,
+                "bytesDone": bytes_done,
+                "totalBytes": total_bytes,
+                "secondsRemaining": remaining,
+            }, force=value.get("message_type") == "summary")
+        return process.wait()
+
+
+def secret_attributes(kind: str) -> list[str]:
+    if kind not in SECRET_KINDS:
+        raise ProtectError("Unknown credential kind.")
+    return ["application", "cozy-protect", "profile", PROFILE, "kind", kind]
+
+
+def store_secret(kind: str, secret: str) -> None:
+    tool = require_executable("COZY_PROTECT_SECRET_TOOL", "secret-tool", "Secret Service")
+    result = subprocess.run(
+        [tool, "store", "--label", f"Cozy Backup {kind}", *secret_attributes(kind)],
+        input=secret + "\n",
+        text=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+        timeout=15,
+    )
+    if result.returncode != 0:
+        raise ProtectError("The backup credential could not be saved in the desktop keyring.")
+
+
+def lookup_secret(kind: str) -> str:
+    tool = require_executable("COZY_PROTECT_SECRET_TOOL", "secret-tool", "Secret Service")
+    try:
+        result = subprocess.run(
+            [tool, "lookup", *secret_attributes(kind)],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=15,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ProtectError("The desktop keyring did not respond.") from error
+    value = result.stdout.rstrip("\n")
+    if result.returncode != 0 or not value:
+        raise ProtectError("Backup credentials are unavailable in the desktop keyring.")
+    return value
+
+
+def clear_secret(kind: str) -> None:
+    tool = executable("COZY_PROTECT_SECRET_TOOL", "secret-tool")
+    if tool is None:
+        return
+    result = subprocess.run(
+        [tool, "clear", *secret_attributes(kind)],
+        text=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+        timeout=15,
+    )
+    if result.returncode not in (0, 1):
+        raise ProtectError("The backup credential could not be removed from the desktop keyring.")
+
+
+def credentials() -> tuple[str, str]:
+    return lookup_secret("b2-application-key"), lookup_secret("repository-password")
+
+
+def write_recovery_file(path_value: str, payload: dict[str, str]) -> Path:
+    path = Path(path_value).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    path = path.absolute()
+    if not path.parent.is_dir():
+        raise ProtectError("The recovery-record destination folder does not exist.")
+    record = {
+        "version": 1,
+        "createdAt": dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z"),
+        "service": "Backblaze B2",
+        "endpoint": payload["endpoint"],
+        "bucket": payload["bucket"],
+        "repositoryPath": payload["repository_path"],
+        "keyId": payload["key_id"],
+        "applicationKey": payload["application_key"],
+        "repositoryPassword": payload["repository_password"],
+    }
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    descriptor = -1
+    try:
+        descriptor = os.open(path, flags, 0o600)
+        os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            descriptor = -1
+            json.dump(record, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+    except FileExistsError as error:
+        raise ProtectError("The recovery-record file already exists; choose a new path.") from error
+    except OSError as error:
+        raise ProtectError("The recovery record could not be written.") from error
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+    return path
+
+
+def state_from_payload(payload: dict[str, str]) -> dict[str, object]:
+    return {
+        "version": 1,
+        "configured": True,
+        "endpoint": payload["endpoint"].rstrip("/"),
+        "bucket": payload["bucket"],
+        "repositoryPath": payload["repository_path"],
+        "keyId": payload["key_id"],
+        "sources": [],
+    }
+
+
+def configure(args: argparse.Namespace, *, initialize: bool) -> None:
+    current = read_state()
+    if current["configured"]:
+        raise ProtectError("A backup repository is already configured.")
+    if not initialize and args.recovery_file:
+        payload = read_recovery_payload(args.recovery_file)
+    elif args.interactive:
+        payload = read_interactive_payload(initialize=initialize)
+    else:
+        payload = read_setup_payload()
+    generated = initialize and not payload["repository_password"]
+    if not initialize and not payload["repository_password"]:
+        raise ProtectError("Connecting an existing repository requires its repository password.")
+    if generated:
+        payload["repository_password"] = secrets.token_urlsafe(36)
+    validate_setup_payload(payload, generated=generated)
+    state = state_from_payload(payload)
+    recovery_path: Path | None = None
+    if initialize:
+        if not args.recovery_file:
+            raise ProtectError("A recovery-record path is required when creating a repository.")
+        probe = run_restic(
+            state, ["snapshots", "--json"],
+            payload["application_key"], payload["repository_password"],
+        )
+        probe_text = (probe.stdout + probe.stderr).lower()
+        if probe.returncode == 0:
+            raise ProtectError(
+                "A Restic repository already exists at that path. Use `connect` instead."
+            )
+        if probe.returncode == 12 or "wrong password or no key found" in probe_text:
+            raise ProtectError(
+                "A Restic repository already exists at that path with another password. "
+                "Use its original recovery record or choose a new repository path."
+            )
+        if probe.returncode != 10 and "repository does not exist" not in probe_text:
+            raise ProtectError(
+                f"The B2 repository location could not be prepared (code {probe.returncode})."
+            )
+        recovery_path = write_recovery_file(args.recovery_file, payload)
+    operation = ["init", "--json"] if initialize else ["snapshots", "--json"]
+    result = run_restic(
+        state, operation, payload["application_key"], payload["repository_password"]
+    )
+    if result.returncode != 0:
+        if initialize:
+            confirmation = run_restic(
+                state, ["snapshots", "--json"],
+                payload["application_key"], payload["repository_password"],
+            )
+            if confirmation.returncode == 0:
+                result = confirmation
+            else:
+                raise ProtectError(
+                    f"Restic could not initialize the B2 repository (code {result.returncode})."
+                )
+        else:
+            raise ProtectError(f"Restic could not open the B2 repository (code {result.returncode}).")
+    store_secret("repository-password", payload["repository_password"])
+    store_secret("b2-application-key", payload["application_key"])
+    write_state(state)
+    output: dict[str, object] = {
+        "configured": True,
+        "repository": {
+            "service": "Backblaze B2",
+            "endpoint": state["endpoint"],
+            "bucket": state["bucket"],
+            "repositoryPath": state["repositoryPath"],
+        },
+        "sources": [],
+    }
+    if recovery_path is not None:
+        output["recoveryRecord"] = str(recovery_path)
+        output["recoveryRecordGenerated"] = generated
+    print_json(output)
+
+
+def normalize_relative_path(value: object) -> str:
+    if not isinstance(value, str) or not value or "\x00" in value:
+        raise ValueError("invalid source path")
+    path = PurePosixPath(value)
+    if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+        raise ValueError("source paths must be normalized beneath the home directory")
+    return path.as_posix()
+
+
+def relative_source(path_value: str) -> str:
+    path = Path(path_value).expanduser()
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError as error:
+        raise ProtectError("The selected backup source does not exist.") from error
+    try:
+        relative = resolved.relative_to(HOME)
+    except ValueError as error:
+        raise ProtectError("This first backup milestone supports sources inside the home directory.") from error
+    if relative == Path("."):
+        raise ProtectError("Select specific folders or files instead of the entire home directory.")
+    return normalize_relative_path(relative.as_posix())
+
+
+def sources_with_availability(state: dict[str, object]) -> list[dict[str, object]]:
+    return [
+        {
+            "path": source,
+            "absolutePath": str(HOME / str(source)),
+            "available": (HOME / str(source)).exists(),
+        }
+        for source in state["sources"]  # type: ignore[union-attr]
+    ]
+
+
+def iso_time(epoch: int | None) -> str | None:
+    if epoch is None:
+        return None
+    return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def schedule_due_at(schedule: dict[str, object]) -> int | None:
+    frequency = str(schedule["frequency"])
+    interval = SCHEDULE_INTERVALS[frequency]
+    if interval == 0:
+        return None
+    enabled = int(schedule["enabledAt"] or 0)
+    success = int(schedule["lastSuccessAt"] or 0)
+    due = max(enabled, success) + interval
+    attempt = int(schedule["lastAttemptAt"] or 0)
+    if schedule["lastOutcome"] in ("failure", "skipped"):
+        due = max(due, attempt + SCHEDULE_RETRY_SECONDS)
+    return due
+
+
+def schedule_view(state: dict[str, object]) -> dict[str, object]:
+    schedule = state["schedule"]
+    assert isinstance(schedule, dict)
+    due = schedule_due_at(schedule)
+    return {
+        "frequency": schedule["frequency"],
+        "lastOutcome": schedule["lastOutcome"],
+        "lastAttemptAt": iso_time(schedule["lastAttemptAt"]),  # type: ignore[arg-type]
+        "lastSuccessAt": iso_time(schedule["lastSuccessAt"]),  # type: ignore[arg-type]
+        "nextRunAt": iso_time(due),
+        "due": due is not None and now_epoch() >= due,
+        "retryMinutes": SCHEDULE_RETRY_SECONDS // 60,
+    }
+
+
+def update_schedule_fields(**fields: object) -> dict[str, object]:
+    def mutate(value: object) -> object:
+        if not isinstance(value, dict):
+            raise ProtectError("Backup state is invalid.")
+        schedule = value.get("schedule")
+        if not isinstance(schedule, dict):
+            schedule = default_schedule()
+        schedule = {**schedule, **fields}
+        value["schedule"] = schedule
+        return value
+
+    try:
+        value = STATE_STORE.update(mutate)
+    except (StateError, ValueError) as error:
+        raise ProtectError("The backup schedule could not be saved.") from error
+    if not isinstance(value, dict):
+        raise ProtectError("The backup schedule could not be saved.")
+    return value
+
+
+def retention_view(state: dict[str, object]) -> dict[str, object]:
+    retention = state["retention"]
+    assert isinstance(retention, dict)
+    return {
+        "enabled": retention["enabled"],
+        **{field: retention[field] for field in RETENTION_FIELDS},
+        "lastRunAt": iso_time(retention["lastRunAt"]),  # type: ignore[arg-type]
+        "lastOutcome": retention["lastOutcome"],
+        "requiresPreview": retention["enabled"] is not True,
+    }
+
+
+def update_retention_fields(**fields: object) -> dict[str, object]:
+    def mutate(value: object) -> object:
+        if not isinstance(value, dict):
+            raise ProtectError("Backup state is invalid.")
+        retention = value.get("retention")
+        if not isinstance(retention, dict):
+            retention = default_retention()
+        value["retention"] = {**retention, **fields}
+        return value
+
+    try:
+        value = STATE_STORE.update(mutate)
+    except (StateError, ValueError) as error:
+        raise ProtectError("The retention policy could not be saved.") from error
+    if not isinstance(value, dict):
+        raise ProtectError("The retention policy could not be saved.")
+    return value
+
+
+def command_schedule_set(frequency: str) -> None:
+    state = configured_state()
+    if frequency != "off" and not any(
+        source["available"] for source in sources_with_availability(state)
+    ):
+        raise ProtectError(
+            "Select at least one available backup source before enabling automation."
+        )
+    current = now_epoch()
+    state = update_schedule_fields(
+        frequency=frequency,
+        enabledAt=None if frequency == "off" else current,
+        lastAttemptAt=None,
+        lastOutcome="never",
+    )
+    print_json({"changed": True, "schedule": schedule_view(state)})
+
+
+def notify_scheduled(
+    outcome: str, unavailable_count: int = 0, *, retention_failed: bool = False,
+) -> None:
+    if os.environ.get("COZY_PROTECT_NOTIFY", "1") == "0":
+        return
+    if outcome == "success" and retention_failed:
+        request = NotificationRequest(
+            summary="Backup complete; cleanup needs attention",
+            body="New data is protected, but snapshot retention could not finish. "
+                "Open Backup Settings to review it.",
+            app_name="Cozy Backup",
+            urgency="normal",
+            private=True,
+        )
+    elif outcome == "success" and unavailable_count == 0:
+        request = NotificationRequest(
+            summary="Backup complete",
+            body="The scheduled encrypted backup finished successfully.",
+            app_name="Cozy Backup",
+            urgency="low",
+            transient=True,
+            private=True,
+        )
+    elif outcome == "success":
+        request = NotificationRequest(
+            summary="Backup completed with unavailable sources",
+            body=f"{unavailable_count} selected source"
+                + (" was" if unavailable_count == 1 else "s were")
+                + " unavailable. Open Backup Settings to review them.",
+            app_name="Cozy Backup",
+            urgency="normal",
+            private=True,
+        )
+    else:
+        request = NotificationRequest(
+            summary="Scheduled backup needs attention",
+            body="The encrypted backup could not complete. Open Backup Settings to review its status.",
+            app_name="Cozy Backup",
+            urgency="normal",
+            private=True,
+        )
+    deliver_best_effort(request)
+
+
+def command_status() -> None:
+    state = read_state()
+    sources = sources_with_availability(state)
+    available = sum(1 for source in sources if source["available"])
+    restic_available = executable("COZY_PROTECT_RESTIC", "restic") is not None
+    keyring_available = executable("COZY_PROTECT_SECRET_TOOL", "secret-tool") is not None
+    result = {
+        "version": 1,
+        "configured": state["configured"],
+        "backend": {
+            "resticAvailable": restic_available,
+            "keyringAvailable": keyring_available,
+        },
+        "repository": None if not state["configured"] else {
+            "service": "Backblaze B2",
+            "endpoint": state["endpoint"],
+            "bucket": state["bucket"],
+            "repositoryPath": state["repositoryPath"],
+            "keyId": state["keyId"],
+        },
+        "sources": sources,
+        "sourceCount": len(sources),
+        "availableSourceCount": available,
+        "ready": bool(state["configured"] and available and restic_available and keyring_available),
+        "schedule": schedule_view(state),
+        "retention": retention_view(state),
+        "operation": read_operation(),
+    }
+    print_json(result)
+
+
+def command_source_add(path_value: str) -> None:
+    source = relative_source(path_value)
+    state = read_state()
+    sources = list(state["sources"])  # type: ignore[arg-type]
+    source_path = PurePosixPath(source)
+    for existing in sources:
+        existing_path = PurePosixPath(str(existing))
+        if source_path == existing_path:
+            print_json({"changed": False, "sources": sources})
+            return
+        if existing_path in source_path.parents or source_path in existing_path.parents:
+            raise ProtectError("That source overlaps an existing backup source.")
+    sources.append(source)
+    state["sources"] = sorted(sources)
+    write_state(state)
+    print_json({"changed": True, "sources": state["sources"]})
+
+
+def command_source_remove(path_value: str) -> None:
+    try:
+        source = relative_source(path_value)
+    except ProtectError:
+        try:
+            source = normalize_relative_path(path_value)
+        except ValueError as error:
+            raise ProtectError("The backup source identifier is invalid.") from error
+    state = read_state()
+    sources = list(state["sources"])  # type: ignore[arg-type]
+    if source not in sources:
+        raise ProtectError("That path is not a configured backup source.")
+    sources.remove(source)
+    state["sources"] = sources
+    write_state(state)
+    print_json({"changed": True, "sources": sources})
+
+
+def configured_state() -> dict[str, object]:
+    state = read_state()
+    if not state["configured"]:
+        raise ProtectError("No Backblaze backup repository is configured.")
+    return state
+
+
+def command_run(*, emit: bool = True) -> dict[str, object]:
+    state = configured_state()
+    configured_sources = [str(item) for item in state["sources"]]  # type: ignore[union-attr]
+    available = [source for source in configured_sources if (HOME / source).exists()]
+    unavailable = [source for source in configured_sources if source not in available]
+    if not available:
+        if configured_sources:
+            raise ProtectError("Every configured backup source is currently unavailable.")
+        raise ProtectError("No backup sources are configured.")
+    application_key, repository_password = credentials()
+    with operation_status("backup") as update:
+        returncode, summary = run_backup_stream(
+            state, available, application_key, repository_password, update,
+        )
+        if returncode != 0:
+            raise ProtectError(f"The backup did not complete (code {returncode}).")
+    output: dict[str, object] = {
+        "completed": True,
+        "summary": summary,
+        "unavailableSources": unavailable,
+    }
+    if emit:
+        print_json(output)
+    return output
+
+
+def read_snapshots(
+    state: dict[str, object], application_key: str, repository_password: str,
+) -> list[dict[str, object]]:
+    result = run_restic(
+        state, ["snapshots", "--json", "--tag", "cozy-protect"],
+        application_key, repository_password,
+    )
+    if result.returncode != 0:
+        raise ProtectError(f"Snapshots could not be read (code {result.returncode}).")
+    try:
+        values = json.loads(result.stdout or "[]")
+    except json.JSONDecodeError as error:
+        raise ProtectError("Restic returned an invalid snapshot list.") from error
+    if not isinstance(values, list):
+        raise ProtectError("Restic returned an invalid snapshot list.")
+    snapshots: list[dict[str, object]] = []
+    for value in values:
+        snapshot = sanitized_snapshot(value)
+        if snapshot is not None:
+            snapshots.append(snapshot)
+    return snapshots
+
+
+def sanitized_snapshot(value: object) -> dict[str, object] | None:
+    if not isinstance(value, dict) or not isinstance(value.get("id"), str):
+        return None
+    snapshot_id = value["id"]
+    return {
+        "id": snapshot_id,
+        "shortId": value.get("short_id", snapshot_id[:8]),
+        "time": value.get("time"),
+        "tags": [tag for tag in value.get("tags", []) if tag == "cozy-protect"],
+    }
+
+
+def command_snapshots() -> None:
+    state = configured_state()
+    application_key, repository_password = credentials()
+    print_json({
+        "snapshots": read_snapshots(state, application_key, repository_password),
+    })
+
+
+def repository_identity(state: dict[str, object]) -> str:
+    return f"{state['bucket']}/{state['repositoryPath']}"
+
+
+def command_clear_plan() -> None:
+    state = configured_state()
+    application_key, repository_password = credentials()
+    snapshots = read_snapshots(state, application_key, repository_password)
+    print_json({
+        "repository": repository_identity(state),
+        "snapshotCount": len(snapshots),
+        "snapshots": snapshots,
+        "wouldPrune": True,
+        "remoteRepositoryPreserved": True,
+    })
+
+
+def command_clear_apply(confirm: str) -> None:
+    state = configured_state()
+    identity = repository_identity(state)
+    if confirm != identity:
+        raise ProtectError(
+            f"Snapshot clearing requires `--confirm {identity}` exactly."
+        )
+    application_key, repository_password = credentials()
+    with operation_status("cleanup"):
+        snapshots = read_snapshots(state, application_key, repository_password)
+        if snapshots:
+            result = run_restic(
+                state,
+                ["forget", "--tag", "cozy-protect", "--unsafe-allow-remove-all"],
+                application_key,
+                repository_password,
+            )
+            if result.returncode != 0:
+                raise ProtectError(f"Snapshots could not be removed (code {result.returncode}).")
+        result = run_restic(
+            state, ["prune"], application_key, repository_password,
+        )
+        if result.returncode != 0:
+            raise ProtectError(
+                "Snapshots were removed, but unused backup data could not be reclaimed; "
+                "run `cozy protect check`, then retry the clear operation."
+            )
+        result = run_restic(
+            state, ["check"], application_key, repository_password,
+        )
+        if result.returncode != 0:
+            raise ProtectError(
+                "Snapshots were removed and pruned, but repository verification failed."
+            )
+    print_json({
+        "cleared": bool(snapshots),
+        "repository": identity,
+        "snapshotsRemoved": len(snapshots),
+        "repositoryHealthy": True,
+        "remoteRepositoryPreserved": True,
+    })
+
+
+def retention_policy_arguments(retention: dict[str, object]) -> list[str]:
+    arguments = ["--tag", "cozy-protect", "--group-by", ""]
+    for field, option in RETENTION_FIELDS.items():
+        arguments.extend([option, str(retention[field])])
+    return arguments
+
+
+def retention_plan(
+    state: dict[str, object], application_key: str, repository_password: str,
+) -> dict[str, object]:
+    retention = state["retention"]
+    assert isinstance(retention, dict)
+    result = run_restic(
+        state,
+        ["forget", "--json", "--dry-run", *retention_policy_arguments(retention)],
+        application_key,
+        repository_password,
+    )
+    if result.returncode != 0:
+        raise ProtectError(f"Retention preview could not be created (code {result.returncode}).")
+    try:
+        groups = json.loads(result.stdout or "[]")
+    except json.JSONDecodeError as error:
+        raise ProtectError("Restic returned an invalid retention preview.") from error
+    if not isinstance(groups, list):
+        raise ProtectError("Restic returned an invalid retention preview.")
+    kept: dict[str, dict[str, object]] = {}
+    removed: dict[str, dict[str, object]] = {}
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        for field, target in (("keep", kept), ("remove", removed)):
+            values = group.get(field, [])
+            if not isinstance(values, list):
+                continue
+            for value in values:
+                snapshot = sanitized_snapshot(value)
+                if snapshot is not None:
+                    target[str(snapshot["id"])] = snapshot
+    kept_values = sorted(
+        kept.values(), key=lambda item: str(item.get("time") or ""), reverse=True,
+    )
+    removed_values = sorted(
+        removed.values(), key=lambda item: str(item.get("time") or ""), reverse=True,
+    )
+    token_value = {
+        "policy": {field: retention[field] for field in RETENTION_FIELDS},
+        "keep": sorted(kept),
+        "remove": sorted(removed),
+    }
+    preview_token = hashlib.sha256(
+        json.dumps(token_value, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return {
+        "repository": repository_identity(state),
+        "policy": retention_view(state),
+        "keepCount": len(kept_values),
+        "removeCount": len(removed_values),
+        "keep": kept_values,
+        "remove": removed_values,
+        "wouldPrune": bool(removed_values),
+        "estimatedReclaimedBytes": None,
+        "previewToken": preview_token,
+    }
+
+
+def command_retention_preview() -> None:
+    state = configured_state()
+    application_key, repository_password = credentials()
+    with operation_lock():
+        plan = retention_plan(state, application_key, repository_password)
+    print_json(plan)
+
+
+def command_retention_set(args: argparse.Namespace) -> None:
+    configured_state()
+    updates: dict[str, int] = {}
+    for field in RETENTION_FIELDS:
+        value = getattr(args, field)
+        if value is not None:
+            if value < 0 or value > RETENTION_LIMIT_MAX:
+                raise ProtectError(
+                    f"Retention counts must be between 0 and {RETENTION_LIMIT_MAX}."
+                )
+            updates[field] = value
+    if not updates:
+        raise ProtectError("Choose at least one retention count to update.")
+    current = read_state()["retention"]
+    assert isinstance(current, dict)
+    candidate = {**current, **updates}
+    if not any(int(candidate[field]) > 0 for field in RETENTION_FIELDS):
+        raise ProtectError("A retention policy must keep at least one snapshot period.")
+    state = update_retention_fields(
+        **updates, enabled=False, lastOutcome="never", lastRunAt=None,
+    )
+    print_json({"changed": True, "retention": retention_view(state)})
+
+
+def run_retention_cleanup(
+    *, enable: bool, expected_preview_token: str | None = None,
+) -> dict[str, object]:
+    state = configured_state()
+    application_key, repository_password = credentials()
+    try:
+        with operation_status("cleanup"):
+            plan = retention_plan(state, application_key, repository_password)
+            if (
+                expected_preview_token is not None
+                and not secrets.compare_digest(
+                    str(plan["previewToken"]), expected_preview_token,
+                )
+            ):
+                raise ProtectError(
+                    "The retention preview changed. Preview it again before confirming cleanup."
+                )
+            remove_count = int(plan["removeCount"])
+            if remove_count:
+                retention = state["retention"]
+                assert isinstance(retention, dict)
+                result = run_restic(
+                    state,
+                    ["forget", "--json", *retention_policy_arguments(retention)],
+                    application_key,
+                    repository_password,
+                )
+                if result.returncode != 0:
+                    raise ProtectError(
+                        f"Expired snapshots could not be removed (code {result.returncode})."
+                    )
+                result = run_restic(
+                    state, ["prune"], application_key, repository_password,
+                )
+                if result.returncode != 0:
+                    raise ProtectError(
+                        "Expired snapshots were removed, but unused data could not be "
+                        "reclaimed; run `cozy protect check`, then retry retention."
+                    )
+                result = run_restic(
+                    state, ["check"], application_key, repository_password,
+                )
+                if result.returncode != 0:
+                    raise ProtectError(
+                        "Retention finished, but repository verification failed."
+                    )
+    except ProtectError:
+        update_retention_fields(lastRunAt=now_epoch(), lastOutcome="failure")
+        raise
+    state = update_retention_fields(
+        enabled=enable,
+        lastRunAt=now_epoch(),
+        lastOutcome="success" if int(plan["removeCount"]) else "noop",
+    )
+    return {
+        "applied": True,
+        "enabled": enable,
+        "repository": repository_identity(state),
+        "snapshotsKept": plan["keepCount"],
+        "snapshotsRemoved": plan["removeCount"],
+        "pruned": bool(plan["removeCount"]),
+        "repositoryChecked": bool(plan["removeCount"]),
+        "retention": retention_view(state),
+    }
+
+
+def command_retention_apply(confirm: str, preview_token: str) -> None:
+    state = configured_state()
+    identity = repository_identity(state)
+    if confirm != identity:
+        raise ProtectError(f"Retention cleanup requires `--confirm {identity}` exactly.")
+    if re.fullmatch(r"[a-f0-9]{64}", preview_token) is None:
+        raise ProtectError("Retention cleanup requires a valid preview token.")
+    print_json(run_retention_cleanup(
+        enable=True, expected_preview_token=preview_token,
+    ))
+
+
+def command_retention_disable() -> None:
+    state = configured_state()
+    state = update_retention_fields(enabled=False)
+    print_json({"changed": True, "retention": retention_view(state)})
+
+
+def run_automatic_retention() -> dict[str, object]:
+    state = configured_state()
+    retention = state["retention"]
+    assert isinstance(retention, dict)
+    if retention["enabled"] is not True:
+        return {"action": "skipped", "reason": "retention-disabled"}
+    try:
+        result = run_retention_cleanup(enable=True)
+    except ProtectError:
+        return {"action": "failed", "reason": "retention-failed"}
+    return {
+        "action": "completed",
+        "snapshotsRemoved": result["snapshotsRemoved"],
+    }
+
+
+def validate_snapshot(value: str) -> str:
+    if SNAPSHOT_PATTERN.fullmatch(value) is None:
+        raise ProtectError("Choose a concrete snapshot ID from `cozy protect snapshots`.")
+    return value
+
+
+def normalize_snapshot_path(value: str) -> str:
+    if not value or "\x00" in value or any(character in value for character in "*?["):
+        raise ProtectError("Restore selections must be exact paths, not patterns.")
+    candidate = PurePosixPath("/" + value.lstrip("/"))
+    if any(part in ("", ".", "..") for part in candidate.parts[1:]):
+        raise ProtectError("The restore selection is invalid.")
+    return candidate.as_posix()
+
+
+def command_files(snapshot: str) -> None:
+    state = configured_state()
+    snapshot = validate_snapshot(snapshot)
+    application_key, repository_password = credentials()
+    items = snapshot_items(
+        state, snapshot, application_key, repository_password,
+    )
+    print_json({"snapshot": snapshot, "items": items})
+
+
+def snapshot_items(
+    state: dict[str, object], snapshot: str,
+    application_key: str, repository_password: str,
+) -> list[dict[str, object]]:
+    result = run_restic(
+        state, ["ls", "--json", snapshot], application_key, repository_password
+    )
+    if result.returncode != 0:
+        raise ProtectError(f"Snapshot contents could not be read (code {result.returncode}).")
+    items: list[dict[str, object]] = []
+    for line in result.stdout.splitlines():
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(value, dict) or value.get("struct_type") != "node":
+            continue
+        path = value.get("path")
+        kind = value.get("type")
+        if not isinstance(path, str) or kind not in ("dir", "file", "symlink"):
+            continue
+        try:
+            safe_path = normalize_snapshot_path(path)
+        except ProtectError:
+            continue
+        item: dict[str, object] = {"path": safe_path, "type": kind}
+        if (
+            isinstance(value.get("size"), int)
+            and not isinstance(value.get("size"), bool)
+            and int(value["size"]) >= 0
+        ):
+            item["size"] = value["size"]
+        if isinstance(value.get("mtime"), str):
+            item["mtime"] = value["mtime"]
+        items.append(item)
+    return items
+
+
+def selected_restore_totals(
+    items: list[dict[str, object]], includes: list[str], restore_all: bool,
+) -> tuple[int, int]:
+    total_items = 0
+    total_bytes = 0
+    for item in items:
+        path = str(item["path"])
+        selected = restore_all or any(
+            path == include or path.startswith(include.rstrip("/") + "/")
+            for include in includes
+        )
+        if not selected:
+            continue
+        total_items += 1
+        if item["type"] == "file":
+            if "size" not in item:
+                raise ProtectError(
+                    "The selected restore size could not be calculated safely."
+                )
+            total_bytes += int(item["size"])
+    return total_items, total_bytes
+
+
+def readable_bytes(value: int) -> str:
+    amount = float(value)
+    units = ("B", "KiB", "MiB", "GiB", "TiB", "PiB")
+    unit = units[0]
+    for unit in units:
+        if amount < 1024.0 or unit == units[-1]:
+            break
+        amount /= 1024.0
+    precision = 0 if unit == "B" else 1
+    return f"{amount:.{precision}f} {unit}"
+
+
+def ensure_restore_space(root: Path, restore_bytes: int) -> None:
+    try:
+        available = shutil.disk_usage(root).free
+    except OSError as error:
+        raise ProtectError("Available restore-destination space could not be checked.") from error
+    required = restore_bytes * 2 + RESTORE_SPACE_RESERVE
+    if required > available:
+        raise ProtectError(
+            "The restore destination does not have enough free space to stage and "
+            f"place this selection (needs about {readable_bytes(required)}, "
+            f"{readable_bytes(available)} available)."
+        )
+
+
+def destination_root(args: argparse.Namespace) -> Path:
+    root = HOME if args.to_home else Path(args.target_root).expanduser()
+    try:
+        resolved = root.resolve(strict=True)
+    except OSError as error:
+        raise ProtectError("The selected restore root does not exist.") from error
+    if not resolved.is_dir():
+        raise ProtectError("The selected restore root is not a folder.")
+    return resolved
+
+
+def path_exists(path: Path) -> bool:
+    try:
+        path.lstat()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def remove_conflict(path: Path) -> None:
+    mode = path.lstat().st_mode
+    if stat.S_ISDIR(mode) and not stat.S_ISLNK(mode):
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def copy_restored_tree(
+    source: Path, target: Path, conflict: str, update: Any | None = None,
+) -> tuple[int, int]:
+    copied = 0
+    skipped = 0
+    completed_items = 0
+    completed_bytes = 0
+    total_items = 0
+    total_bytes = 0
+    placement_started = time.monotonic()
+
+    def publish_progress(*, force: bool = False) -> None:
+        if update is None:
+            return
+        if total_bytes > 0:
+            percent = completed_bytes / total_bytes
+        elif total_items > 0:
+            percent = completed_items / total_items
+        else:
+            percent = 1.0
+        percent = max(0.0, min(1.0, percent))
+        elapsed = time.monotonic() - placement_started
+        remaining = None
+        if 0.0 < percent < 1.0 and elapsed > 0:
+            remaining = max(0, int(elapsed * (1.0 - percent) / percent))
+        update({
+            "phase": "placing",
+            "percentDone": percent,
+            "filesDone": completed_items,
+            "totalFiles": total_items,
+            "bytesDone": completed_bytes,
+            "totalBytes": total_bytes,
+            "secondsRemaining": remaining,
+        }, force=force)
+
+    def preflight(source_path: Path, target_path: Path) -> None:
+        nonlocal total_items, total_bytes
+        source_mode = source_path.lstat().st_mode
+        if not (
+            stat.S_ISDIR(source_mode) or stat.S_ISREG(source_mode)
+            or stat.S_ISLNK(source_mode)
+        ):
+            raise ProtectError("The snapshot contains an unsupported special file.")
+        exists = path_exists(target_path)
+        if stat.S_ISDIR(source_mode) and not stat.S_ISLNK(source_mode):
+            if exists and (target_path.is_symlink() or not target_path.is_dir()):
+                if conflict == "fail":
+                    raise ProtectError("Restore conflicts with existing destination content.")
+                return
+            for child in os.scandir(source_path):
+                preflight(Path(child.path), target_path / child.name)
+            return
+        total_items += 1
+        if stat.S_ISREG(source_mode):
+            total_bytes += source_path.stat().st_size
+        if exists and conflict == "fail":
+            raise ProtectError("Restore conflicts with existing destination content.")
+
+    for child in os.scandir(source):
+        preflight(Path(child.path), target / child.name)
+    publish_progress(force=True)
+
+    def copy_entry(source_path: Path, target_path: Path) -> None:
+        nonlocal copied, skipped, completed_items, completed_bytes
+        source_mode = source_path.lstat().st_mode
+        exists = path_exists(target_path)
+        if stat.S_ISDIR(source_mode) and not stat.S_ISLNK(source_mode):
+            if exists and not target_path.is_dir():
+                if conflict == "fail":
+                    raise ProtectError("Restore conflicts with existing destination content.")
+                if conflict == "skip":
+                    skipped += 1
+                    return
+                remove_conflict(target_path)
+                exists = False
+            created = not exists
+            if created:
+                target_path.mkdir(mode=stat.S_IMODE(source_mode))
+            elif target_path.is_symlink():
+                raise ProtectError("A destination symlink would escape the selected restore root.")
+            for child in os.scandir(source_path):
+                copy_entry(Path(child.path), target_path / child.name)
+            if created:
+                shutil.copystat(source_path, target_path, follow_symlinks=False)
+            return
+        if exists:
+            if conflict == "fail":
+                raise ProtectError("Restore conflicts with existing destination content.")
+            if conflict == "skip":
+                skipped += 1
+                completed_items += 1
+                if stat.S_ISREG(source_mode):
+                    completed_bytes += source_path.stat().st_size
+                publish_progress()
+                return
+            remove_conflict(target_path)
+        if stat.S_ISLNK(source_mode):
+            os.symlink(os.readlink(source_path), target_path)
+        elif stat.S_ISREG(source_mode):
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            if hasattr(os, "O_NOFOLLOW"):
+                flags |= os.O_NOFOLLOW
+            try:
+                with source_path.open("rb") as source_handle:
+                    descriptor = os.open(
+                        target_path, flags, stat.S_IMODE(source_mode),
+                    )
+                    with os.fdopen(descriptor, "wb") as target_handle:
+                        while True:
+                            chunk = source_handle.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            target_handle.write(chunk)
+                            completed_bytes += len(chunk)
+                            publish_progress()
+                shutil.copystat(source_path, target_path, follow_symlinks=False)
+            except FileExistsError as error:
+                raise ProtectError(
+                    "Restore destination changed while files were being placed."
+                ) from error
+        else:
+            raise ProtectError("The snapshot contains an unsupported special file.")
+        copied += 1
+        completed_items += 1
+        publish_progress()
+
+    for child in os.scandir(source):
+        copy_entry(Path(child.path), target / child.name)
+    publish_progress(force=True)
+    return copied, skipped
+
+
+def command_restore(args: argparse.Namespace) -> None:
+    state = configured_state()
+    snapshot = validate_snapshot(args.snapshot)
+    includes = [normalize_snapshot_path(value) for value in args.include]
+    if not args.restore_all and not includes:
+        raise ProtectError("Select at least one file or folder to restore.")
+    root = destination_root(args)
+    application_key, repository_password = credentials()
+    with operation_status("restore") as update:
+        items = snapshot_items(
+            state, snapshot, application_key, repository_password,
+        )
+        total_items, total_bytes = selected_restore_totals(
+            items, includes, args.restore_all,
+        )
+        if total_items == 0:
+            raise ProtectError("The snapshot contained no restorable paths.")
+        ensure_restore_space(root, total_bytes)
+        try:
+            with tempfile.TemporaryDirectory(
+                prefix=".cozy-restore-", dir=root,
+            ) as name:
+                staging = Path(name)
+                os.chmod(staging, 0o700)
+                arguments = [snapshot, "--target", str(staging)]
+                if not args.restore_all:
+                    for include in includes:
+                        arguments.extend(["--include", include])
+                returncode = run_restore_stream(
+                    state, arguments, application_key, repository_password, update,
+                )
+                if returncode != 0:
+                    raise ProtectError(
+                        f"The snapshot could not be staged (code {returncode})."
+                    )
+                if not any(staging.iterdir()):
+                    raise ProtectError("The snapshot contained no restorable paths.")
+                copied, skipped = copy_restored_tree(
+                    staging, root, args.conflict, update,
+                )
+        except OSError as error:
+            raise ProtectError(
+                "The private restore staging area could not be created or cleaned up."
+            ) from error
+    print_json({
+        "restored": True,
+        "snapshot": snapshot,
+        "destinationRoot": str(root),
+        "fullSnapshot": args.restore_all,
+        "selections": includes,
+        "filesPlaced": copied,
+        "conflictsSkipped": skipped,
+    })
+
+
+def command_check(read_data: bool) -> None:
+    state = configured_state()
+    application_key, repository_password = credentials()
+    arguments = ["check"]
+    if read_data:
+        arguments.append("--read-data")
+    with operation_status("check"):
+        result = run_restic(state, arguments, application_key, repository_password)
+        if result.returncode != 0:
+            raise ProtectError(f"Repository verification failed (code {result.returncode}).")
+    print_json({"healthy": True, "dataRead": read_data})
+
+
+def scheduled_attempt() -> dict[str, object]:
+    state = read_state()
+    if not state["configured"]:
+        return {"action": "idle", "reason": "not-configured"}
+    schedule = state["schedule"]
+    assert isinstance(schedule, dict)
+    due = schedule_due_at(schedule)
+    current = now_epoch()
+    if due is None:
+        return {"action": "idle", "reason": "schedule-off"}
+    if current < due:
+        return {"action": "idle", "reason": "not-due", "nextRunAt": iso_time(due)}
+    update_schedule_fields(lastAttemptAt=current, lastOutcome="skipped")
+    try:
+        result = command_run(emit=False)
+    except OperationBusyError:
+        return {
+            "action": "skipped",
+            "reason": "operation-running",
+            "retryAt": iso_time(current + SCHEDULE_RETRY_SECONDS),
+        }
+    except ProtectError:
+        update_schedule_fields(lastOutcome="failure")
+        notify_scheduled("failure")
+        return {
+            "action": "failed",
+            "reason": "backup-failed",
+            "retryAt": iso_time(current + SCHEDULE_RETRY_SECONDS),
+        }
+    update_schedule_fields(lastSuccessAt=current, lastOutcome="success")
+    unavailable = result.get("unavailableSources", [])
+    unavailable_count = len(unavailable) if isinstance(unavailable, list) else 0
+    retention_result = run_automatic_retention()
+    retention_failed = retention_result.get("action") == "failed"
+    notify_scheduled(
+        "success", unavailable_count, retention_failed=retention_failed,
+    )
+    return {
+        "action": "completed",
+        "unavailableSourceCount": unavailable_count,
+        "retention": retention_result,
+    }
+
+
+def command_daemon(*, once: bool) -> None:
+    try:
+        descriptor = open_lock(DAEMON_LOCK_PATH, blocking=False)
+    except OperationBusyError:
+        if once:
+            print_json({"action": "idle", "reason": "daemon-running"})
+        return
+    try:
+        while True:
+            try:
+                result = scheduled_attempt()
+            except ProtectError:
+                result = {"action": "failed", "reason": "state-unavailable"}
+            if once:
+                print_json(result)
+                return
+            time.sleep(60)
+    finally:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+            os.close(descriptor)
+
+
+def command_reset(confirm: bool) -> None:
+    if not confirm:
+        raise ProtectError(
+            "Local reset requires `--confirm`; the remote B2 repository will be preserved."
+        )
+    descriptor = open_lock(OPERATION_LOCK_PATH, blocking=False)
+    try:
+        clear_secret("repository-password")
+        clear_secret("b2-application-key")
+        write_state(default_state())
+    finally:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+            os.close(descriptor)
+    print_json({
+        "reset": True,
+        "remoteRepositoryPreserved": True,
+        "recoveryRecordsPreserved": True,
+    })
+
+
+def print_json(value: Any) -> None:
+    print(json.dumps(value, separators=(",", ":")))
+
+
+def parser() -> argparse.ArgumentParser:
+    result = argparse.ArgumentParser(prog="cozy-protect")
+    commands = result.add_subparsers(dest="command", required=True)
+    commands.add_parser("status")
+    setup = commands.add_parser("setup", help="initialize a new encrypted B2 repository")
+    setup.add_argument("--recovery-file", required=True)
+    setup.add_argument("--interactive", action="store_true")
+    connect = commands.add_parser("connect", help="connect an existing encrypted B2 repository")
+    connect_input = connect.add_mutually_exclusive_group()
+    connect_input.add_argument("--interactive", action="store_true")
+    connect_input.add_argument("--recovery-file")
+    source = commands.add_parser("source")
+    source_commands = source.add_subparsers(dest="source_command", required=True)
+    source_commands.add_parser("list")
+    source_add = source_commands.add_parser("add")
+    source_add.add_argument("path")
+    source_remove = source_commands.add_parser("remove")
+    source_remove.add_argument("path")
+    commands.add_parser("run")
+    commands.add_parser("progress")
+    schedule = commands.add_parser("schedule")
+    schedule_commands = schedule.add_subparsers(dest="schedule_command", required=True)
+    schedule_commands.add_parser("status")
+    schedule_set = schedule_commands.add_parser("set")
+    schedule_set.add_argument("frequency", choices=tuple(SCHEDULE_INTERVALS))
+    retention = commands.add_parser("retention")
+    retention_commands = retention.add_subparsers(
+        dest="retention_command", required=True,
+    )
+    retention_commands.add_parser("status")
+    retention_set = retention_commands.add_parser("set")
+    for field, option in RETENTION_FIELDS.items():
+        retention_set.add_argument(option, dest=field, type=int)
+    retention_commands.add_parser(
+        "preview", help="preview the exact snapshots selected by the current policy",
+    )
+    retention_apply = retention_commands.add_parser(
+        "apply", help="apply the current policy and enable scheduled cleanup",
+    )
+    retention_apply.add_argument("--confirm", required=True)
+    retention_apply.add_argument("--preview-token", required=True)
+    retention_commands.add_parser("disable")
+    daemon = commands.add_parser("daemon")
+    daemon.add_argument("--once", action="store_true", help=argparse.SUPPRESS)
+    commands.add_parser("snapshots")
+    files = commands.add_parser("files")
+    files.add_argument("snapshot")
+    restore = commands.add_parser("restore")
+    restore.add_argument("snapshot")
+    destination = restore.add_mutually_exclusive_group(required=True)
+    destination.add_argument("--to-home", action="store_true")
+    destination.add_argument("--target-root")
+    selection = restore.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--all", dest="restore_all", action="store_true")
+    selection.add_argument("--include", action="append", default=[])
+    restore.add_argument("--conflict", choices=("fail", "skip", "replace"), default="fail")
+    check = commands.add_parser("check")
+    check.add_argument("--read-data", action="store_true")
+    clear = commands.add_parser("clear", help="remove Cozy snapshots but retain the repository")
+    clear_commands = clear.add_subparsers(dest="clear_command", required=True)
+    clear_commands.add_parser("plan", help="preview the exact snapshots that would be removed")
+    clear_apply = clear_commands.add_parser("apply", help="remove snapshots, prune, and verify")
+    clear_apply.add_argument("--confirm", required=True)
+    reset = commands.add_parser("reset")
+    reset.add_argument("--confirm", action="store_true")
+    return result
+
+
+def main() -> int:
+    args = parser().parse_args()
+    if args.command == "status":
+        command_status()
+    elif args.command == "setup":
+        configure(args, initialize=True)
+    elif args.command == "connect":
+        configure(args, initialize=False)
+    elif args.command == "source":
+        if args.source_command == "list":
+            state = read_state()
+            print_json({"sources": sources_with_availability(state)})
+        elif args.source_command == "add":
+            command_source_add(args.path)
+        else:
+            command_source_remove(args.path)
+    elif args.command == "run":
+        command_run()
+    elif args.command == "progress":
+        print_json(read_operation())
+    elif args.command == "schedule":
+        state = read_state()
+        if args.schedule_command == "status":
+            print_json({"schedule": schedule_view(state)})
+        else:
+            command_schedule_set(args.frequency)
+    elif args.command == "retention":
+        state = read_state()
+        if args.retention_command == "status":
+            print_json({"retention": retention_view(state)})
+        elif args.retention_command == "set":
+            command_retention_set(args)
+        elif args.retention_command == "preview":
+            command_retention_preview()
+        elif args.retention_command == "apply":
+            command_retention_apply(args.confirm, args.preview_token)
+        else:
+            command_retention_disable()
+    elif args.command == "daemon":
+        command_daemon(once=args.once)
+    elif args.command == "snapshots":
+        command_snapshots()
+    elif args.command == "files":
+        command_files(args.snapshot)
+    elif args.command == "restore":
+        command_restore(args)
+    elif args.command == "check":
+        command_check(args.read_data)
+    elif args.command == "clear":
+        if args.clear_command == "plan":
+            command_clear_plan()
+        else:
+            command_clear_apply(args.confirm)
+    else:
+        command_reset(args.confirm)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except ProtectError as error:
+        print(f"cozy-protect: {error}", file=sys.stderr)
+        raise SystemExit(2)

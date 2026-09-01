@@ -1,0 +1,790 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from cozy_state import JsonStore, StateError
+
+
+HOME = Path.home()
+CONFIG_ROOT = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
+CONFIG_FILE = CONFIG_ROOT / "cozy" / "storage.json"
+LSBLK_COLUMNS = (
+    "PATH,NAME,TYPE,RM,HOTPLUG,TRAN,FSTYPE,LABEL,UUID,SIZE,MOUNTPOINTS,RO,PKNAME,PARTTYPE"
+)
+SYSTEM_PARTITION_TYPES = frozenset({
+    "0xef",
+    "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+})
+DEVICE_PATTERN = re.compile(r"^/dev/[A-Za-z0-9._+/-]+$")
+PHONE_ID_PATTERN = re.compile(r"^[0-9a-f]{16}$")
+STOP_EVENT = threading.Event()
+
+
+class StorageError(RuntimeError):
+    pass
+
+
+def default_state() -> dict[str, object]:
+    return {"version": 1, "automount": True}
+
+
+STATE_STORE = JsonStore(
+    CONFIG_FILE,
+    default_state,
+    expected_type=dict,
+    strict=False,
+    pretty=True,
+    sort_keys=True,
+)
+
+
+def normalize_state(value: dict[str, object]) -> dict[str, object]:
+    return {"version": 1, "automount": bool(value.get("automount", True))}
+
+
+def read_state() -> dict[str, object]:
+    stored = STATE_STORE.read()
+    value = normalize_state(stored)
+    if stored != value:
+        STATE_STORE.write(value)
+    return value
+
+
+def set_automount(enabled: bool) -> dict[str, object]:
+    return STATE_STORE.update(
+        lambda current: {"version": 1, "automount": enabled}
+    )
+
+
+def command_path(name: str) -> str | None:
+    override = os.environ.get("COZY_STORAGE_" + name.upper().replace("-", "_"))
+    return override or shutil.which(name)
+
+
+def load_block_tree() -> dict[str, Any]:
+    fixture = os.environ.get("COZY_STORAGE_LSBLK_FILE")
+    if fixture:
+        try:
+            return json.loads(Path(fixture).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise StorageError("Could not read removable-storage information.") from error
+    lsblk = command_path("lsblk")
+    if not lsblk:
+        raise StorageError("The lsblk storage tool is unavailable.")
+    try:
+        result = subprocess.run(
+            [lsblk, "--json", "--bytes", "--output", LSBLK_COLUMNS],
+            text=True,
+            capture_output=True,
+            timeout=8,
+            check=False,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise StorageError("Could not inspect attached storage.") from error
+    if result.returncode != 0:
+        raise StorageError("Could not inspect attached storage.")
+    try:
+        value = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise StorageError("The attached-storage response was invalid.") from error
+    return value if isinstance(value, dict) else {"blockdevices": []}
+
+
+def first_mountpoint(value: Any) -> str:
+    points = value if isinstance(value, list) else [value]
+    for point in points:
+        if isinstance(point, str) and point.startswith("/"):
+            return point
+    return ""
+
+
+def friendly_name(node: dict[str, Any], kind: str) -> str:
+    label = str(node.get("label") or "").strip()
+    if label:
+        return label[:80]
+    if kind == "sd":
+        return "SD card"
+    if kind == "usb":
+        return "USB drive"
+    return "Removable drive"
+
+
+def cleartext_descendant(node: dict[str, Any]) -> dict[str, Any] | None:
+    for child in node.get("children") or []:
+        if not isinstance(child, dict):
+            continue
+        filesystem = str(child.get("fstype") or "").lower()
+        path = str(child.get("path") or "")
+        if filesystem and filesystem not in ("swap", "crypto_luks", "bitlocker") \
+                and DEVICE_PATTERN.fullmatch(path):
+            return child
+        nested = cleartext_descendant(child)
+        if nested is not None:
+            return nested
+    return None
+
+
+def removable_volumes(*, include_system: bool = False) -> list[dict[str, object]]:
+    tree = load_block_tree()
+    volumes: list[dict[str, object]] = []
+
+    def visit(
+        node: dict[str, Any],
+        parent_removable: bool = False,
+        parent_hotplug: bool = False,
+        parent_transport: str = "",
+        disk_path: str = "",
+    ) -> None:
+        path = str(node.get("path") or "")
+        node_type = str(node.get("type") or "")
+        removable = bool(node.get("rm")) or parent_removable
+        hotplug = bool(node.get("hotplug")) or parent_hotplug
+        transport = str(node.get("tran") or parent_transport or "").lower()
+        current_disk = path if node_type == "disk" else disk_path
+        physical_removable = removable or hotplug or transport in ("usb", "mmc")
+        filesystem = str(node.get("fstype") or "")
+        mountpoint = first_mountpoint(node.get("mountpoints"))
+        children = [child for child in (node.get("children") or []) if isinstance(child, dict)]
+        child_has_filesystem = any(str(child.get("fstype") or "") for child in children)
+        system_partition = str(node.get("parttype") or "").lower() in SYSTEM_PARTITION_TYPES
+
+        encrypted = filesystem.lower() in ("crypto_luks", "bitlocker")
+        cleartext = cleartext_descendant(node) if encrypted else None
+        if cleartext is not None:
+            mountpoint = first_mountpoint(cleartext.get("mountpoints"))
+
+        if physical_removable and filesystem and filesystem != "swap" \
+                and node_type in ("disk", "part", "crypt") \
+                and not (node_type == "disk" and child_has_filesystem and not encrypted) \
+                and (include_system or not system_partition) \
+                and DEVICE_PATTERN.fullmatch(path):
+            kind = "sd" if transport == "mmc" or "mmcblk" in path \
+                else "usb" if transport == "usb" else "removable"
+            display_node = node if node.get("label") or cleartext is None else cleartext
+            mapped_device = str(cleartext.get("path") or "") if cleartext else ""
+            volumes.append({
+                "id": path,
+                "device": path,
+                "mappedDevice": mapped_device,
+                "parentDevice": current_disk or path,
+                "name": friendly_name(display_node, kind),
+                "kind": kind,
+                "filesystem": filesystem,
+                "cleartextFilesystem": str(cleartext.get("fstype") or "") if cleartext else "",
+                "size": int(node.get("size") or 0),
+                "sizeLabel": format_size(int(node.get("size") or 0)),
+                "mounted": bool(mountpoint),
+                "mountpoint": mountpoint,
+                "readOnly": bool((cleartext or node).get("ro")),
+                "encrypted": encrypted,
+                "unlocked": bool(cleartext),
+            })
+
+        # A cleartext mapper is part of its encrypted container, not another
+        # removable drive. Keep one stable row keyed by the physical volume.
+        if encrypted:
+            return
+
+        for child in children:
+            visit(child, removable, hotplug, transport, current_disk)
+
+    for block in tree.get("blockdevices") or []:
+        if isinstance(block, dict):
+            visit(block)
+    volumes.sort(key=lambda volume: (not bool(volume["mounted"]), str(volume["name"])))
+    return volumes
+
+
+def format_size(size: int) -> str:
+    value = float(max(0, size))
+    units = ("B", "KB", "MB", "GB", "TB")
+    unit = units[0]
+    for unit in units:
+        if value < 1000 or unit == units[-1]:
+            break
+        value /= 1000
+    return f"{value:.0f} {unit}" if value >= 10 or unit == "B" else f"{value:.1f} {unit}"
+
+
+def backend_available() -> bool:
+    return command_path("udisksctl") is not None and (
+        bool(os.environ.get("COZY_STORAGE_LSBLK_FILE")) or command_path("lsblk") is not None
+    )
+
+
+def mtp_backend_available() -> bool:
+    if os.environ.get("COZY_STORAGE_MTP_FILE"):
+        return True
+    backend = os.environ.get("COZY_STORAGE_MTP_BACKEND", "/usr/lib/gvfsd-mtp")
+    return Path(backend).is_file() and command_path("gio") is not None
+
+
+def valid_mtp_uri(value: str) -> bool:
+    if not value or len(value) > 2048 or any(ord(character) < 32 for character in value):
+        return False
+    if not value.lower().startswith("mtp://"):
+        return False
+    authority = value[6:].split("/", 1)[0]
+    return bool(authority) and "@" not in authority
+
+
+def phone_id(uri: str) -> str:
+    return hashlib.sha256(uri.encode("utf-8")).hexdigest()[:16]
+
+
+def normalize_phone(value: dict[str, Any]) -> dict[str, object] | None:
+    activation_uri = str(value.get("activationUri") or "")
+    mount_uri = str(value.get("mountUri") or "")
+    if not valid_mtp_uri(activation_uri) or (mount_uri and not valid_mtp_uri(mount_uri)):
+        return None
+    name = str(value.get("name") or "Android phone").strip()[:80] or "Android phone"
+    return {
+        "id": phone_id(activation_uri),
+        "name": name,
+        "kind": "phone",
+        "activationUri": activation_uri,
+        "mountUri": mount_uri,
+        "mounted": bool(value.get("mounted")) and bool(mount_uri),
+        "canMount": bool(value.get("canMount", True)),
+    }
+
+
+def mtp_phones() -> list[dict[str, object]]:
+    fixture = os.environ.get("COZY_STORAGE_MTP_FILE")
+    if fixture:
+        try:
+            raw = json.loads(Path(fixture).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise StorageError("Could not read connected-phone information.") from error
+        values = raw.get("phones", []) if isinstance(raw, dict) else []
+        phones = [phone for item in values if isinstance(item, dict)
+                  and (phone := normalize_phone(item)) is not None]
+        phones.sort(key=lambda phone: str(phone["name"]).casefold())
+        return phones
+    if not mtp_backend_available():
+        return []
+    try:
+        import gi
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio
+
+        volumes = Gio.VolumeMonitor.get().get_volumes()
+    except (ImportError, ValueError, RuntimeError) as error:
+        raise StorageError("Could not inspect connected phones.") from error
+    phones: list[dict[str, object]] = []
+    for volume in volumes:
+        try:
+            activation_root = volume.get_activation_root()
+            activation_uri = activation_root.get_uri() if activation_root else ""
+            if not valid_mtp_uri(activation_uri):
+                continue
+            mount = volume.get_mount()
+            mount_root = mount.get_root() if mount else None
+            mount_uri = mount_root.get_uri() if mount_root else ""
+            phone = normalize_phone({
+                "name": volume.get_name(),
+                "activationUri": activation_uri,
+                "mountUri": mount_uri,
+                "mounted": mount is not None,
+                "canMount": volume.can_mount(),
+            })
+            if phone is not None:
+                phones.append(phone)
+        except (AttributeError, RuntimeError):
+            continue
+    phones.sort(key=lambda phone: str(phone["name"]).casefold())
+    return phones
+
+
+def mtp_snapshot() -> dict[str, object]:
+    available = mtp_backend_available()
+    if not available:
+        return {"mtpAvailable": False, "phones": [], "mtpError": ""}
+    try:
+        return {"mtpAvailable": True, "phones": mtp_phones(), "mtpError": ""}
+    except StorageError:
+        return {
+            "mtpAvailable": True,
+            "phones": [],
+            "mtpError": "Could not inspect connected phones. The GVfs service may be restarting.",
+        }
+
+
+def status() -> dict[str, object]:
+    state = read_state()
+    available = backend_available()
+    return {
+        **state,
+        "available": available,
+        "volumes": removable_volumes() if available else [],
+        **mtp_snapshot(),
+    }
+
+
+def find_phone(identifier: str) -> dict[str, object]:
+    if not PHONE_ID_PATTERN.fullmatch(identifier):
+        raise StorageError("That phone identifier is invalid.")
+    for phone in mtp_phones():
+        if phone["id"] == identifier:
+            return phone
+    raise StorageError("That phone is no longer connected.")
+
+
+def gio(arguments: list[str], failure: str) -> str:
+    executable = command_path("gio")
+    if not executable or not mtp_backend_available():
+        raise StorageError("Phone browsing requires the GVfs MTP backend.")
+    try:
+        result = subprocess.run(
+            [executable, *arguments],
+            text=True,
+            capture_output=True,
+            timeout=35,
+            check=False,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except subprocess.TimeoutExpired as error:
+        raise StorageError(
+            "Phone access timed out. Unlock the phone and approve file access, then retry."
+        ) from error
+    except OSError as error:
+        raise StorageError("The phone-browsing service could not start.") from error
+    detail = (result.stderr + "\n" + result.stdout).lower()
+    if result.returncode == 0 or "already mounted" in detail:
+        return result.stdout.strip()
+    if "cancel" in detail:
+        raise StorageError("Phone access was cancelled.")
+    if any(marker in detail for marker in (
+        "permission denied", "unable to open raw device", "could not claim",
+        "device is locked", "not authorized",
+    )):
+        raise StorageError(
+            "Unlock the phone, choose File transfer, and allow access, then retry."
+        )
+    if "not found" in detail or "no such" in detail or "host is down" in detail:
+        raise StorageError("The phone disconnected before it could be opened.")
+    if "not supported" in detail or "unknown scheme" in detail:
+        raise StorageError("Phone browsing requires the GVfs MTP backend.")
+    raise StorageError(failure)
+
+
+def open_phone(identifier: str) -> dict[str, object]:
+    phone = find_phone(identifier)
+    if not phone["mounted"]:
+        if not phone["canMount"]:
+            raise StorageError(
+                "Unlock the phone, choose File transfer, and allow access, then retry."
+            )
+        gio(["mount", str(phone["activationUri"])], "Could not mount the phone.")
+        for _ in range(10):
+            time.sleep(0.2)
+            phone = find_phone(identifier)
+            if phone["mounted"]:
+                break
+    location = str(phone.get("mountUri") or phone.get("activationUri") or "")
+    if not valid_mtp_uri(location):
+        raise StorageError("The phone connected, but its browse location was invalid.")
+    opener = command_path("thunar")
+    if not opener:
+        raise StorageError("Thunar is required to browse connected phones.")
+    try:
+        subprocess.Popen(
+            [opener, location],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as error:
+        raise StorageError("The phone mounted, but Thunar could not be opened.") from error
+    return {"id": identifier, "mounted": True, "opened": True}
+
+
+def find_volume(device: str) -> dict[str, object]:
+    if not DEVICE_PATTERN.fullmatch(device):
+        raise StorageError("That removable-storage device is invalid.")
+    for volume in removable_volumes():
+        if volume["device"] == device:
+            return volume
+    raise StorageError("That drive is no longer attached.")
+
+
+def busy_applications(mountpoint: str) -> list[str]:
+    """Return bounded process names only; never expose paths, arguments, or PIDs."""
+    executable = command_path("fuser")
+    if not executable or not mountpoint.startswith("/"):
+        return []
+    try:
+        result = subprocess.run(
+            [executable, "-m", mountpoint],
+            text=True,
+            capture_output=True,
+            timeout=3,
+            check=False,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    process_root = Path(os.environ.get("COZY_STORAGE_PROC_ROOT", "/proc"))
+    names: list[str] = []
+    for pid in re.findall(r"\b\d+\b", result.stdout)[:32]:
+        try:
+            name = (process_root / pid / "comm").read_text(
+                encoding="utf-8", errors="replace"
+            ).strip()
+        except OSError:
+            continue
+        name = re.sub(r"[^A-Za-z0-9 ._+-]", "", name)[:40].strip()
+        if not name or name.lower() in {"cozy-storage", "fuser", "udisksctl"}:
+            continue
+        if name not in names:
+            names.append(name)
+        if len(names) == 3:
+            break
+    return names
+
+
+def busy_message(mountpoint: str) -> str:
+    names = busy_applications(mountpoint)
+    if not names:
+        return "The drive is busy. Close files and applications using it, then retry."
+    if len(names) == 1:
+        owners = names[0]
+    elif len(names) == 2:
+        owners = f"{names[0]} and {names[1]}"
+    else:
+        owners = f"{names[0]}, {names[1]}, and {names[2]}"
+    return f"The drive is busy. Close {owners}, then retry."
+
+
+def udisks(
+    arguments: list[str],
+    failure: str,
+    *,
+    input_data: bytes | None = None,
+    busy_path: str = "",
+) -> str:
+    executable = command_path("udisksctl")
+    if not executable:
+        raise StorageError("UDisks is unavailable.")
+    try:
+        result = subprocess.run(
+            [executable, *arguments],
+            input=input_data,
+            capture_output=True,
+            timeout=35,
+            check=False,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except subprocess.TimeoutExpired as error:
+        raise StorageError("The storage operation timed out.") from error
+    except OSError as error:
+        raise StorageError("UDisks could not start.") from error
+    if result.returncode == 0:
+        return result.stdout.decode("utf-8", errors="replace").strip()
+    detail = (result.stderr + b"\n" + result.stdout).decode(
+        "utf-8", errors="replace"
+    ).lower()
+    if "busy" in detail:
+        raise StorageError(busy_message(busy_path))
+    if "not authorized" in detail or "permission denied" in detail:
+        raise StorageError("Permission to manage this drive was denied.")
+    if "not found" in detail or "no object" in detail:
+        raise StorageError("The drive was disconnected before the operation completed.")
+    if "incorrect passphrase" in detail or "no key available" in detail \
+            or "failed to load device's parameters" in detail:
+        raise StorageError("The passphrase was not accepted.")
+    if "unknown filesystem" in detail or "wrong fs type" in detail:
+        raise StorageError("This drive uses a filesystem that is not currently supported.")
+    raise StorageError(failure)
+
+
+def mount_volume(device: str) -> dict[str, object]:
+    volume = find_volume(device)
+    if volume["encrypted"] and not volume["unlocked"]:
+        raise StorageError("Unlock this drive before mounting it.")
+    target = str(volume.get("mappedDevice") or device)
+    if not DEVICE_PATTERN.fullmatch(target):
+        raise StorageError("The unlocked volume is no longer available.")
+    output = ""
+    if not volume["mounted"]:
+        output = udisks(["mount", "--block-device", target], "Could not mount the drive.")
+        for _ in range(8):
+            time.sleep(0.15)
+            try:
+                volume = find_volume(device)
+            except StorageError:
+                break
+            if volume["mounted"]:
+                break
+    mountpoint = str(volume.get("mountpoint") or "")
+    if not mountpoint and " at /" in output:
+        mountpoint = "/" + output.split(" at /", 1)[1].rstrip().rstrip(".")
+    return {"device": device, "mounted": True, "mountpoint": mountpoint}
+
+
+def read_passphrase() -> bytes:
+    value = sys.stdin.buffer.readline(4097)
+    if len(value) > 4096 or (value and not value.endswith(b"\n")):
+        raise StorageError("The passphrase is too long.")
+    value = value.rstrip(b"\r\n")
+    if not value:
+        raise StorageError("Enter the drive passphrase.")
+    return value
+
+
+def unlock_volume(device: str, *, open_after: bool = False) -> dict[str, object]:
+    volume = find_volume(device)
+    if not volume["encrypted"]:
+        raise StorageError("That drive is not encrypted.")
+    if not volume["unlocked"]:
+        passphrase = read_passphrase()
+        udisks(
+            ["unlock", "--block-device", device, "--key-file", "/proc/self/fd/0"],
+            "Could not unlock the drive. Check the passphrase and try again.",
+            input_data=passphrase,
+        )
+        passphrase = b""
+        for _ in range(15):
+            time.sleep(0.2)
+            volume = find_volume(device)
+            if volume["unlocked"]:
+                break
+        if not volume["unlocked"]:
+            raise StorageError("The drive unlocked, but its filesystem did not appear.")
+    result = mount_volume(device)
+    if open_after:
+        try:
+            result = open_volume(device)
+        except StorageError as error:
+            return {**result, "unlocked": True, "warning": str(error)}
+    return {**result, "unlocked": True}
+
+
+def open_volume(device: str) -> dict[str, object]:
+    mounted = mount_volume(device)
+    mountpoint = str(mounted.get("mountpoint") or "")
+    if not mountpoint.startswith("/"):
+        raise StorageError("The drive mounted, but its location could not be determined.")
+    opener = command_path("thunar") or command_path("xdg-open")
+    if not opener:
+        raise StorageError("No file-manager opener is available.")
+    try:
+        subprocess.Popen(
+            [opener, mountpoint],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as error:
+        raise StorageError("The file manager could not be opened.") from error
+    return {**mounted, "opened": True}
+
+
+def eject_volume(device: str) -> dict[str, object]:
+    volume = find_volume(device)
+    parent = str(volume.get("parentDevice") or "")
+    for sibling in removable_volumes(include_system=True):
+        if sibling["parentDevice"] == parent and sibling["mounted"]:
+            target = str(sibling.get("mappedDevice") or sibling["device"])
+            udisks(
+                ["unmount", "--block-device", target],
+                "Could not safely unmount the drive.",
+                busy_path=str(sibling.get("mountpoint") or ""),
+            )
+        if sibling["parentDevice"] == parent and sibling["encrypted"] \
+                and sibling["unlocked"]:
+            udisks(
+                ["lock", "--block-device", str(sibling["device"])],
+                "Could not close the encrypted drive safely.",
+            )
+    powered_off = False
+    if parent and DEVICE_PATTERN.fullmatch(parent):
+        try:
+            udisks(["power-off", "--block-device", parent], "Could not power off the drive.")
+            powered_off = True
+        except StorageError:
+            # A successful unmount is already safe for media whose controller
+            # does not implement UDisks power-off (common with SD readers).
+            powered_off = False
+    return {"device": device, "safeToRemove": True, "poweredOff": powered_off}
+
+
+def notification_action(volume: dict[str, object]) -> None:
+    notify = command_path("notify-send")
+    if not notify:
+        return
+    device = str(volume["device"])
+    name = str(volume["name"])
+    mounted = bool(volume["mounted"])
+    locked = bool(volume["encrypted"]) and not bool(volume["unlocked"])
+    body = "Open Storage in Quick Settings to unlock it." if locked \
+        else "Ready to open." if mounted else "Choose Open to mount it and browse its files."
+    actions = ["--action=eject=Safely remove"] if locked else [
+        "--action=open=Open", "--action=eject=Safely remove"
+    ]
+    try:
+        result = subprocess.run(
+            [notify, "--app-name=Cozy Storage", "--icon=drive-removable-media-symbolic",
+             "--urgency=normal", *actions,
+             f"{name} attached", body],
+            text=True,
+            capture_output=True,
+            timeout=300,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    action = result.stdout.strip()
+    try:
+        if action == "open":
+            open_volume(device)
+        elif action == "eject":
+            eject_volume(device)
+    except StorageError as error:
+        subprocess.run(
+            [notify, "--app-name=Cozy Storage", "--icon=dialog-error-symbolic",
+             "Storage action failed", str(error)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=8,
+            check=False,
+        )
+
+
+def phone_notification(phone: dict[str, object]) -> None:
+    notify = command_path("notify-send")
+    if not notify:
+        return
+    try:
+        result = subprocess.run(
+            [notify, "--app-name=Cozy Storage", "--icon=phone-symbolic",
+             "--urgency=normal", "--action=open=Browse",
+             f"{phone['name']} connected",
+             "Unlock the phone and allow file access if prompted."],
+            text=True,
+            capture_output=True,
+            timeout=300,
+            check=False,
+        )
+        if result.stdout.strip() == "open":
+            open_phone(str(phone["id"]))
+    except (OSError, subprocess.TimeoutExpired, StorageError):
+        return
+
+
+def daemon() -> None:
+    def stop(_signum: int, _frame: object) -> None:
+        STOP_EVENT.set()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    seen: set[str] = set()
+    seen_phones: set[str] = set()
+    first_scan = True
+    while not STOP_EVENT.is_set():
+        try:
+            current = removable_volumes()
+            current_ids = {str(volume["device"]) for volume in current}
+            additions = current if first_scan else [
+                volume for volume in current if str(volume["device"]) not in seen
+            ]
+            automount = bool(read_state()["automount"])
+            for volume in additions:
+                if automount and not volume["mounted"] \
+                        and (not volume["encrypted"] or volume["unlocked"]):
+                    try:
+                        mount_volume(str(volume["device"]))
+                        volume = find_volume(str(volume["device"]))
+                    except StorageError:
+                        pass
+                threading.Thread(
+                    target=notification_action, args=(volume,), daemon=True
+                ).start()
+            seen = current_ids
+            phones = mtp_phones() if mtp_backend_available() else []
+            current_phone_ids = {str(phone["id"]) for phone in phones}
+            phone_additions = phones if first_scan else [
+                phone for phone in phones if str(phone["id"]) not in seen_phones
+            ]
+            for phone in phone_additions:
+                threading.Thread(
+                    target=phone_notification, args=(phone,), daemon=True
+                ).start()
+            seen_phones = current_phone_ids
+            first_scan = False
+        except (StorageError, StateError):
+            pass
+        STOP_EVENT.wait(2)
+
+
+def print_json(value: object) -> None:
+    print(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Manage removable USB and SD storage")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status")
+    commands.add_parser("list")
+    phone_open = commands.add_parser("open-phone")
+    phone_open.add_argument("id")
+    preference = commands.add_parser("automount")
+    preference.add_argument("mode", choices=("on", "off", "toggle"))
+    for name in ("mount", "open", "eject"):
+        action = commands.add_parser(name)
+        action.add_argument("device")
+    unlock = commands.add_parser("unlock")
+    unlock.add_argument("device")
+    unlock.add_argument("--open", action="store_true")
+    commands.add_parser("daemon")
+    arguments = parser.parse_args()
+
+    if arguments.command == "status":
+        print_json(status())
+    elif arguments.command == "list":
+        print_json({
+            "available": backend_available(),
+            "volumes": removable_volumes(),
+            **mtp_snapshot(),
+        })
+    elif arguments.command == "open-phone":
+        print_json(open_phone(arguments.id))
+    elif arguments.command == "automount":
+        current = bool(read_state()["automount"])
+        enabled = not current if arguments.mode == "toggle" else arguments.mode == "on"
+        print_json(set_automount(enabled))
+    elif arguments.command == "mount":
+        print_json(mount_volume(arguments.device))
+    elif arguments.command == "open":
+        print_json(open_volume(arguments.device))
+    elif arguments.command == "unlock":
+        print_json(unlock_volume(arguments.device, open_after=arguments.open))
+    elif arguments.command == "eject":
+        print_json(eject_volume(arguments.device))
+    else:
+        daemon()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (StorageError, StateError) as error:
+        print(f"cozy-storage: {error}", file=sys.stderr)
+        raise SystemExit(2)

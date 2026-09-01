@@ -1,0 +1,21 @@
+{
+  "id": "midnight-blue",
+  "name": "Midnight Blue",
+  "description": "Ink blue, moonlight, and muted copper",
+  "palette": {
+    "background": "#10151c",
+    "surface": "#1b232d",
+    "surfaceRaised": "#273341",
+    "surfaceHover": "#354455",
+    "border": "#53677b",
+    "text": "#e9eef3",
+    "textMuted": "#a7b3c0",
+    "accent": "#d09670",
+    "sage": "#8fba8c",
+    "danger": "#d77b7d",
+    "warning": "#dfac62",
+    "blue": "#70aee0",
+    "purple": "#b793d1",
+    "cyan": "#68b7c6"
+  }
+}

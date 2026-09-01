@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from cozy_ipc import IpcError, communication_status, hypr_json, hypr_reload, shell_call
+
+
+def compact(value: object) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Use Cozy desktop communication")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status")
+    query = commands.add_parser("hypr")
+    query.add_argument("resource", choices=("activewindow", "binds", "clients", "devices", "monitors"))
+    reload_parser = commands.add_parser("reload")
+    reload_parser.add_argument("--config-only", action="store_true")
+    shell = commands.add_parser("shell")
+    shell.add_argument("target")
+    shell.add_argument("method")
+    shell.add_argument("argument", nargs="*")
+    arguments = parser.parse_args()
+
+    try:
+        if arguments.command == "status":
+            print(compact(communication_status()))
+        elif arguments.command == "hypr":
+            print(compact(hypr_json(arguments.resource)))
+        elif arguments.command == "reload":
+            hypr_reload(config_only=arguments.config_only)
+            print(compact({"reloaded": True, "config_only": arguments.config_only}))
+        else:
+            shell_call(arguments.target, arguments.method, arguments.argument)
+            print(compact({"delivered": True}))
+    except ValueError:
+        print("cozy-ipc: communication request is not allowlisted", file=sys.stderr)
+        return 2
+    except IpcError as error:
+        print(f"cozy-ipc: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

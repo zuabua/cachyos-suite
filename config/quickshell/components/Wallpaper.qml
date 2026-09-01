@@ -7,10 +7,16 @@ PanelWindow {
     id: wallpaper
 
     required property var modelData
+    required property var controller
+
+    function fileUrl(path) {
+        return "file://" + path.split("/").map(encodeURIComponent).join("/");
+    }
 
     screen: modelData
     color: Theme.background
     exclusiveZone: 0
+    exclusionMode: ExclusionMode.Ignore
     aboveWindows: false
 
     anchors {
@@ -32,6 +38,19 @@ PanelWindow {
             GradientStop { position: 0.48; color: "#21191d" }
             GradientStop { position: 1.0; color: "#13171a" }
         }
+    }
+
+    Image {
+        id: selectedWallpaper
+        anchors.fill: parent
+        source: wallpaper.controller.selectionFor(wallpaper.modelData.name).length > 0
+            ? wallpaper.fileUrl(wallpaper.controller.selectionFor(wallpaper.modelData.name)) : ""
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+        cache: false
+        opacity: status === Image.Ready ? 1 : 0
+
+        Behavior on opacity { NumberAnimation { duration: Theme.animationNormal } }
     }
 
     // Low-contrast pools of color make glass and blur readable without turning
@@ -68,10 +87,12 @@ PanelWindow {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 34
+        visible: selectedWallpaper.opacity === 0
         text: "a quiet place to make things"
         color: "#597d6f69"
         font.family: Theme.fontFamily
-        font.pixelSize: 12
+        font.weight: Theme.bodyWeight
+        font.pixelSize: Theme.fontSize(12)
         font.letterSpacing: 1.4
     }
 }

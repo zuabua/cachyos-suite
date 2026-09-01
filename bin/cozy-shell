@@ -3,6 +3,7 @@
 set -Eeuo pipefail
 
 readonly HOST_CONFIG="${XDG_CONFIG_HOME:-${HOME}/.config}/cozy/host.env"
+readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 if [[ "${COZY_NESTED:-0}" != 1 && -r "${HOST_CONFIG}" ]]; then
   set -a
@@ -12,6 +13,124 @@ if [[ "${COZY_NESTED:-0}" != 1 && -r "${HOST_CONFIG}" ]]; then
 fi
 
 readonly SHELL_CONFIG="${COZY_QUICKSHELL_CONFIG:-${XDG_CONFIG_HOME:-${HOME}/.config}/quickshell}"
+readonly SHELL_ID="cozy-desktop"
 
-exec qs -c "${SHELL_CONFIG}"
+usage() {
+  printf '%s\n' \
+    'Usage: cozy-shell [start|foreground|stop|restart|status|logs]' \
+    '' \
+    'With no command, starts the shell in the foreground for Hyprland autostart.'
+}
 
+shell_pid() {
+  command -v qs >/dev/null 2>&1 || return 1
+  qs list 2>/dev/null | awk -v shell_id="${SHELL_ID}" '
+    /Process ID:/ { pid = $3 }
+    /Shell ID:/ && $3 == shell_id { print pid; exit }
+  '
+}
+
+shell_running() {
+  local pid
+  pid="$(shell_pid || true)"
+  [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null
+}
+
+apply_desktop_state() {
+  # Startup may race Hyprland's generated palette and live mode settings.
+  [[ ! -x "${SCRIPT_DIR}/cozy-theme" ]] || \
+    "${SCRIPT_DIR}/cozy-theme" apply >/dev/null 2>&1 || true
+  [[ ! -x "${SCRIPT_DIR}/cozy-mode" ]] || \
+    "${SCRIPT_DIR}/cozy-mode" apply >/dev/null 2>&1 || true
+}
+
+start_foreground() {
+  apply_desktop_state
+  exec qs -n -c "${SHELL_CONFIG}"
+}
+
+start_detached() {
+  if shell_running; then
+    printf 'Cozy Shell is already running (pid %s).\n' "$(shell_pid)"
+    return 0
+  fi
+
+  if command -v uwsm >/dev/null 2>&1 \
+      && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+    uwsm app -t service -a cozy-shell -S both -- "${SCRIPT_DIR}/cozy-shell" foreground
+  else
+    apply_desktop_state
+    qs -d -n -c "${SHELL_CONFIG}"
+  fi
+
+  local attempt
+  for attempt in {1..30}; do
+    if shell_running; then
+      printf 'Cozy Shell started (pid %s).\n' "$(shell_pid)"
+      return 0
+    fi
+    sleep 0.1
+  done
+
+  printf 'Cozy Shell did not become ready. Run `cozy shell logs`.\n' >&2
+  return 1
+}
+
+stop_shell() {
+  local pid attempt
+  pid="$(shell_pid || true)"
+  if [[ -z "${pid}" ]]; then
+    printf 'Cozy Shell is not running.\n'
+    return 0
+  fi
+
+  qs kill --pid "${pid}" >/dev/null
+  for attempt in {1..30}; do
+    if ! kill -0 "${pid}" 2>/dev/null; then
+      printf 'Cozy Shell stopped.\n'
+      return 0
+    fi
+    sleep 0.1
+  done
+
+  printf 'Cozy Shell did not stop cleanly (pid %s).\n' "${pid}" >&2
+  return 1
+}
+
+status_shell() {
+  local format="${1:-human}" pid
+  pid="$(shell_pid || true)"
+
+  if [[ "${format}" == "--json" ]]; then
+    if [[ -n "${pid}" ]]; then
+      jq -n --argjson running true --argjson pid "${pid}" \
+        --arg config "${SHELL_CONFIG}" \
+        '{running: $running, pid: $pid, config: $config}'
+    else
+      jq -n --argjson running false --arg config "${SHELL_CONFIG}" \
+        '{running: $running, pid: null, config: $config}'
+    fi
+    return
+  fi
+
+  if [[ -n "${pid}" ]]; then
+    printf 'running (pid %s)\n' "${pid}"
+  else
+    printf 'stopped\n'
+    return 1
+  fi
+}
+
+case "${1:-foreground}" in
+  start) start_detached ;;
+  foreground) start_foreground ;;
+  stop) stop_shell ;;
+  restart|reload)
+    stop_shell
+    start_detached
+    ;;
+  status) status_shell "${2:-human}" ;;
+  logs) exec qs log -p "${SHELL_CONFIG}" -t "${2:-100}" ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

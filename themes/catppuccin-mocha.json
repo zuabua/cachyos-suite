@@ -1,0 +1,13 @@
+{
+  "id": "catppuccin-mocha",
+  "name": "Catppuccin Mocha",
+  "description": "Catppuccin's deep, saturated dark palette",
+  "palette": {
+    "background": "#1e1e2e", "surface": "#181825",
+    "surfaceRaised": "#313244", "surfaceHover": "#45475a",
+    "border": "#6c7086", "text": "#cdd6f4", "textMuted": "#a6adc8",
+    "accent": "#cba6f7", "sage": "#a6e3a1", "danger": "#f38ba8",
+    "warning": "#f9e2af", "blue": "#89b4fa", "purple": "#f5c2e7",
+    "cyan": "#94e2d5"
+  }
+}

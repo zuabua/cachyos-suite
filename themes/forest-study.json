@@ -1,0 +1,21 @@
+{
+  "id": "forest-study",
+  "name": "Forest Study",
+  "description": "Deep pine, moss, and parchment",
+  "palette": {
+    "background": "#101713",
+    "surface": "#1b251f",
+    "surfaceRaised": "#27342b",
+    "surfaceHover": "#34453a",
+    "border": "#526556",
+    "text": "#edf1e8",
+    "textMuted": "#aab7a7",
+    "accent": "#a7bc78",
+    "sage": "#8fb58a",
+    "danger": "#d96f72",
+    "warning": "#dfae61",
+    "blue": "#73a9c2",
+    "purple": "#b991c7",
+    "cyan": "#69b8aa"
+  }
+}

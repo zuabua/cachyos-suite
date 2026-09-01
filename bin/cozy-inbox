@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sqlite3
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+MAX_CAPTURE_BYTES = 65536
+URL_PATTERN = re.compile(r"https?://\S+", re.IGNORECASE)
+
+
+class InboxError(RuntimeError):
+    pass
+
+
+def data_path() -> Path:
+    root = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "cozy"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        root.chmod(0o700)
+    except OSError:
+        pass
+    return root / "inbox.sqlite3"
+
+
+def connect() -> sqlite3.Connection:
+    os.umask(0o077)
+    path = data_path()
+    database = sqlite3.connect(path, timeout=5)
+    database.row_factory = sqlite3.Row
+    database.execute("PRAGMA foreign_keys = ON")
+    database.execute("PRAGMA journal_mode = WAL")
+    database.execute("PRAGMA synchronous = NORMAL")
+    database.execute("PRAGMA secure_delete = ON")
+    database.execute(
+        """CREATE TABLE IF NOT EXISTS captures (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('note', 'link', 'snippet')),
+            content TEXT NOT NULL CHECK(length(content) > 0)
+        )"""
+    )
+    database.commit()
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+    return database
+
+
+def read_capture() -> str:
+    raw = sys.stdin.buffer.read(MAX_CAPTURE_BYTES + 1)
+    if len(raw) > MAX_CAPTURE_BYTES:
+        raise InboxError("The capture is larger than 64 KiB.")
+    try:
+        content = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise InboxError("The capture must be valid UTF-8 text.") from error
+    if not content.strip():
+        raise InboxError("Write something before saving.")
+    return content
+
+
+def inferred_kind(content: str) -> str:
+    if URL_PATTERN.fullmatch(content):
+        return "link"
+    if "\n" in content or "```" in content:
+        return "snippet"
+    return "note"
+
+
+def add(kind: str) -> dict[str, object]:
+    content = read_capture()
+    resolved_kind = inferred_kind(content) if kind == "auto" else kind
+    created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with connect() as database:
+        cursor = database.execute(
+            "INSERT INTO captures(created_at, kind, content) VALUES (?, ?, ?)",
+            (created_at, resolved_kind, content),
+        )
+        capture_id = int(cursor.lastrowid)
+    return {
+        "saved": True,
+        "capture": {
+            "id": capture_id,
+            "created_at": created_at,
+            "kind": resolved_kind,
+        },
+    }
+
+
+def list_captures(limit: int) -> dict[str, object]:
+    safe_limit = max(1, min(200, limit))
+    with connect() as database:
+        rows = database.execute(
+            "SELECT id, created_at, kind, content FROM captures ORDER BY id DESC LIMIT ?",
+            (safe_limit,),
+        ).fetchall()
+        total = int(database.execute("SELECT count(*) FROM captures").fetchone()[0])
+    return {"version": 1, "total": total, "captures": [dict(row) for row in rows]}
+
+
+def delete(capture_id: int) -> dict[str, object]:
+    if capture_id <= 0:
+        raise InboxError("The capture identifier is invalid.")
+    with connect() as database:
+        cursor = database.execute("DELETE FROM captures WHERE id = ?", (capture_id,))
+    if cursor.rowcount == 0:
+        raise InboxError("That capture no longer exists.")
+    with connect() as database:
+        database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    return {"deleted": capture_id, **list_captures(80)}
+
+
+def clear() -> dict[str, object]:
+    with connect() as database:
+        removed = int(database.execute("SELECT count(*) FROM captures").fetchone()[0])
+        database.execute("DELETE FROM captures")
+    with connect() as database:
+        database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    return {"cleared": removed, "version": 1, "total": 0, "captures": []}
+
+
+def export_markdown() -> None:
+    value = list_captures(200)
+    print("# Cozy Inbox\n")
+    for capture in reversed(value["captures"]):
+        created = str(capture["created_at"]).replace("T", " ").replace("+00:00", " UTC")
+        print(f"## {created} · {capture['kind']}\n")
+        content = str(capture["content"])
+        if capture["kind"] == "snippet":
+            fence = "````" if "```" in content else "```"
+            print(f"{fence}\n{content}\n{fence}\n")
+        else:
+            print(content + "\n")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Capture and manage the Cozy universal inbox")
+    commands = parser.add_subparsers(dest="command", required=True)
+    add_parser = commands.add_parser("add")
+    add_parser.add_argument("--kind", choices=("auto", "note", "link", "snippet"), default="auto")
+    list_parser = commands.add_parser("list")
+    list_parser.add_argument("--limit", type=int, default=80)
+    delete_parser = commands.add_parser("delete")
+    delete_parser.add_argument("id", type=int)
+    commands.add_parser("clear")
+    commands.add_parser("status")
+    commands.add_parser("export")
+    arguments = parser.parse_args()
+
+    if arguments.command == "add":
+        value = add(arguments.kind)
+    elif arguments.command == "list":
+        value = list_captures(arguments.limit)
+    elif arguments.command == "delete":
+        value = delete(arguments.id)
+    elif arguments.command == "clear":
+        value = clear()
+    elif arguments.command == "export":
+        export_markdown()
+        return
+    else:
+        listed = list_captures(1)
+        value = {
+            "version": 1,
+            "available": True,
+            "path": str(data_path()),
+            "total": listed["total"],
+        }
+    print(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (InboxError, sqlite3.Error, OSError) as error:
+        print(f"cozy-inbox: {error}", file=sys.stderr)
+        raise SystemExit(2)

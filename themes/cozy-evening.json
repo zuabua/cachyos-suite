@@ -1,0 +1,21 @@
+{
+  "id": "cozy-evening",
+  "name": "Cozy Evening",
+  "description": "Warm charcoal, terracotta, and sage",
+  "palette": {
+    "background": "#171416",
+    "surface": "#2b2528",
+    "surfaceRaised": "#3a3235",
+    "surfaceHover": "#4a4042",
+    "border": "#5f5150",
+    "text": "#f3e9dc",
+    "textMuted": "#b9aaa0",
+    "accent": "#d08b68",
+    "sage": "#9caf88",
+    "danger": "#d47772",
+    "warning": "#d6aa72",
+    "blue": "#78a9c7",
+    "purple": "#c08bb3",
+    "cyan": "#66b1aa"
+  }
+}

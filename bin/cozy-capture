@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+OCR_CAPTURE=''
+OCR_PREPARED=''
+OCR_ERRORS=''
+readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+usage() {
+  printf '%s\n' \
+    'Usage: cozy-capture <full-copy|region-copy|region-save|annotate|color>' \
+    '       cozy-capture <ocr|ocr-english|ocr-japanese|ocr-vertical>' \
+    '       cozy-capture ocr-file <mixed|english|japanese|vertical> IMAGE' \
+    '       cozy-capture ocr-status'
+}
+
+pictures_root() {
+  local pictures
+  pictures="$(xdg-user-dir PICTURES 2>/dev/null || true)"
+  if [[ -z "${pictures}" || "${pictures}" == "${HOME}" ]]; then
+    pictures="${HOME}/Pictures"
+  fi
+  printf '%s\n' "${pictures}"
+}
+
+notify() {
+  jq -cn --arg summary "$1" --arg body "${2:-}" '{
+    summary: $summary,
+    body: $body,
+    app_name: "Cozy Capture",
+    expire_ms: 2200,
+    private: true
+  }' | "${SCRIPT_DIR}/cozy-notify" send >/dev/null 2>&1 || true
+}
+
+select_region() {
+  slurp \
+    -b '#17141699' \
+    -c '#d08b68ff' \
+    -s '#d08b6833' \
+    -B '#3a3235dd' \
+    -w 2
+}
+
+next_screenshot_path() {
+  local directory timestamp candidate suffix
+  directory="$(pictures_root)/Screenshots"
+  mkdir -p -- "${directory}"
+  timestamp="$(date +%Y%m%d-%H%M%S)"
+  candidate="${directory}/screenshot-${timestamp}.png"
+  suffix=1
+  while [[ -e "${candidate}" ]]; do
+    candidate="${directory}/screenshot-${timestamp}-${suffix}.png"
+    suffix=$((suffix + 1))
+  done
+  printf '%s\n' "${candidate}"
+}
+
+ocr_languages() {
+  tesseract --list-langs 2>/dev/null | sed '1d' | sed '/^[[:space:]]*$/d'
+}
+
+require_ocr_language() {
+  local language="$1"
+  if ! ocr_languages | grep -Fxq -- "${language}"; then
+    notify 'OCR language unavailable' "Install the Tesseract ${language} language data."
+    printf 'cozy-capture: missing Tesseract language data: %s\n' "${language}" >&2
+    return 1
+  fi
+}
+
+normalize_ocr_text() {
+  python -c '
+import re
+import sys
+
+text = sys.stdin.read()
+japanese = r"\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef"
+text = re.sub(rf"(?<=[{japanese}]) +(?=[{japanese}])", "", text)
+sys.stdout.write(text)
+'
+}
+
+ocr_image() {
+  local mode="$1" image="$2" languages page_mode label text
+  if ! command -v tesseract >/dev/null; then
+    notify 'OCR unavailable' 'Install Tesseract and the Cozy OCR language packages.'
+    printf '%s\n' 'cozy-capture: tesseract is not installed' >&2
+    return 1
+  fi
+
+  case "${mode}" in
+    mixed)
+      languages='jpn+eng'
+      page_mode=6
+      label='Japanese + English'
+      require_ocr_language jpn && require_ocr_language eng || return
+      ;;
+    english)
+      languages='eng'
+      page_mode=6
+      label='English'
+      require_ocr_language eng || return
+      ;;
+    japanese)
+      languages='jpn'
+      page_mode=6
+      label='Japanese'
+      require_ocr_language jpn || return
+      ;;
+    vertical)
+      languages='jpn_vert'
+      page_mode=5
+      label='Vertical Japanese'
+      require_ocr_language jpn_vert || return
+      ;;
+    *)
+      printf 'cozy-capture: unknown OCR mode: %s\n' "${mode}" >&2
+      return 2
+      ;;
+  esac
+
+  OCR_PREPARED="$(mktemp /tmp/cozy-ocr-prepared.XXXXXX.png)"
+  OCR_ERRORS="$(mktemp /tmp/cozy-ocr-errors.XXXXXX.txt)"
+  trap 'rm -f -- "${OCR_CAPTURE:-}" "${OCR_PREPARED:-}" "${OCR_ERRORS:-}"' EXIT
+
+  if command -v magick >/dev/null \
+      && magick "${image}" -alpha remove -colorspace Gray -filter Lanczos \
+        -resize 200% -contrast-stretch '0.2%x0.2%' "${OCR_PREPARED}"; then
+    image="${OCR_PREPARED}"
+  fi
+
+  if ! text="$(tesseract "${image}" stdout --oem 1 --psm "${page_mode}" \
+      -l "${languages}" 2>"${OCR_ERRORS}")"; then
+    notify 'OCR could not read that region' "$(head -n 1 "${OCR_ERRORS}")"
+    printf 'cozy-capture: %s\n' "$(<"${OCR_ERRORS}")" >&2
+    return 1
+  fi
+  text="$(printf '%s' "${text}" | normalize_ocr_text)"
+  if [[ -z "${text//[[:space:]]/}" ]]; then
+    notify 'No text found' 'Try selecting a tighter region or another OCR mode.'
+    return 1
+  fi
+
+  printf '%s' "${text}" | wl-copy --type text/plain
+  notify 'Text copied' "${label} OCR · ${#text} characters"
+}
+
+capture_ocr() {
+  local mode="$1" geometry
+  geometry="$(select_region)" || exit 0
+  [[ -n "${geometry}" ]] || exit 0
+  OCR_CAPTURE="$(mktemp /tmp/cozy-ocr-capture.XXXXXX.png)"
+  grim -g "${geometry}" "${OCR_CAPTURE}"
+  ocr_image "${mode}" "${OCR_CAPTURE}"
+}
+
+case "${1:-}" in
+  full-copy)
+    grim - | wl-copy --type image/png
+    notify 'Screenshot copied' 'All displays are on the clipboard.'
+    ;;
+  region-copy)
+    geometry="$(select_region)" || exit 0
+    [[ -n "${geometry}" ]] || exit 0
+    grim -g "${geometry}" - | wl-copy --type image/png
+    notify 'Region copied' 'The selected area is on the clipboard.'
+    ;;
+  region-save)
+    geometry="$(select_region)" || exit 0
+    [[ -n "${geometry}" ]] || exit 0
+    destination="$(next_screenshot_path)"
+    grim -g "${geometry}" "${destination}"
+    notify 'Screenshot saved' "${destination}"
+    ;;
+  annotate)
+    geometry="$(select_region)" || exit 0
+    [[ -n "${geometry}" ]] || exit 0
+    capture="$(mktemp /tmp/cozy-capture.XXXXXX.png)"
+    trap 'rm -f -- "${capture}"' EXIT
+    grim -g "${geometry}" "${capture}"
+    swappy -f "${capture}"
+    ;;
+  color)
+    if ! command -v hyprpicker >/dev/null; then
+      notify 'Color picker unavailable' 'Install the hyprpicker package.'
+      exit 1
+    fi
+    color="$(hyprpicker --format=hex --no-fancy --quiet)" || exit 0
+    [[ -n "${color}" ]] || exit 0
+    printf '%s' "${color}" | wl-copy --type text/plain
+    notify 'Color copied' "${color}"
+    ;;
+  ocr|ocr-mixed)
+    capture_ocr mixed
+    ;;
+  ocr-english)
+    capture_ocr english
+    ;;
+  ocr-japanese)
+    capture_ocr japanese
+    ;;
+  ocr-vertical)
+    capture_ocr vertical
+    ;;
+  ocr-file)
+    [[ $# -eq 3 && -r "$3" ]] || {
+      printf '%s\n' 'cozy-capture: ocr-file requires a mode and readable image' >&2
+      exit 2
+    }
+    ocr_image "$2" "$3"
+    ;;
+  ocr-status)
+    if ! command -v tesseract >/dev/null; then
+      printf '%s\n' 'tesseract=missing' 'eng=missing' 'jpn=missing' 'jpn_vert=missing'
+      exit 1
+    fi
+    printf 'tesseract=%s\n' "$(tesseract --version 2>/dev/null | head -n 1)"
+    for language in eng jpn jpn_vert; do
+      if ocr_languages | grep -Fxq -- "${language}"; then
+        printf '%s=available\n' "${language}"
+      else
+        printf '%s=missing\n' "${language}"
+        missing=true
+      fi
+    done
+    [[ "${missing:-false}" != true ]]
+    ;;
+  -h|--help)
+    usage
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

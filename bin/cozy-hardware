@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+
+set -Eeuo pipefail
+
+readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+show_osd() {
+  "${SCRIPT_DIR}/cozy-ipc" shell osd "$1" >/dev/null 2>&1 || true
+}
+
+case "${1:-}" in
+  volume-up)
+    wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 2%+
+    show_osd volume
+    ;;
+  volume-down)
+    wpctl set-volume @DEFAULT_AUDIO_SINK@ 2%-
+    show_osd volume
+    ;;
+  volume-mute)
+    wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+    show_osd volume
+    ;;
+  microphone-mute)
+    wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+    show_osd microphone
+    ;;
+  brightness-up)
+    brightnessctl set 5%+
+    show_osd brightness
+    ;;
+  brightness-down)
+    brightnessctl set 5%-
+    show_osd brightness
+    ;;
+  media-toggle)
+    playerctl play-pause
+    ;;
+  media-next)
+    playerctl next
+    ;;
+  media-previous)
+    playerctl previous
+    ;;
+  -h|--help)
+    printf '%s\n' \
+      'Usage: cozy-hardware <volume-up|volume-down|volume-mute|' \
+      '  microphone-mute|brightness-up|brightness-down|' \
+      '  media-toggle|media-next|media-previous>'
+    ;;
+  *)
+    printf 'Unknown hardware action: %s\n' "${1:-}" >&2
+    exit 2
+    ;;
+esac

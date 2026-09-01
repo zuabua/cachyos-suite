@@ -53,6 +53,13 @@ See [ROADMAP.md](ROADMAP.md) for implementation scope,
 [docs/DESIGN.md](docs/DESIGN.md) for the experience and visual direction, and
 [KEYBINDS.md](KEYBINDS.md) for the existing keybind reference. Early VM setup
 instructions are in [docs/INSTALLATION.md](docs/INSTALLATION.md).
+The independent interface-style and color-scheme layers are documented in
+[docs/THEMING.md](docs/THEMING.md).
+Every command helper and internal Python module under `bin/` is explained in
+[docs/BIN_REFERENCE.md](docs/BIN_REFERENCE.md).
+The complete create, connect, backup, restore, recovery, and removal procedures
+for encrypted B2 backups are in
+[docs/BACKUP_CLI.md](docs/BACKUP_CLI.md).
 
 For isolated visual development inside an existing Wayland session, run
 `./bin/cozy-nested`. This opens the experimental desktop in a nested Hyprland
@@ -61,5 +68,48 @@ window without linking or replacing the current user's configuration.
 ## Current status
 
 The first development slice now contains a bootstrap installer, Hyprland 0.55+
-Lua configuration, a two-monitor Quickshell bar prototype, an audio popover,
-and a minimal Hyprlock theme. It has not yet been exercised in the target VM.
+Lua configuration, a two-monitor Quickshell shell, integrated desktop tools,
+independent Cozy/Clean/Soft/Still interface styles, and an automatic/manual global
+color selector spanning the shell, terminal, editor, and GTK/Qt desktop
+applications, plus a matching blurred Hyprlock
+screen. The lock layout and PAM path have been
+validated in an isolated compositor; real-session unlock and a clean target-VM
+installation still need user testing.
+
+The current release-readiness pass also adds battery time estimates and critical
+warnings, fullscreen toast suppression, safe display-layout previews, versioned
+state snapshots and rollback, guarded updates, privacy-conscious support
+bundles, and Intel/AMD/NVIDIA plus gaming-readiness diagnostics.
+
+The launcher is also a command palette: its fuzzy search spans applications,
+Cozy Settings pages, safe desktop actions, arithmetic results, and recent files.
+Recent files are read on demand from the desktop history, restricted to existing
+non-hidden files in standard personal folders, and are not copied into Cozy's
+own launcher history. Launch failures remain in the palette with a concise
+reason and retry path instead of disappearing silently.
+
+Cozy Settings includes live Audio, Connectivity, Input, and Keyboard sections.
+The recovery-first `cozy protect` backend provides encrypted Backblaze B2
+snapshots with explicit sources and selective home-relative or alternate-root
+restores. Its Backup Settings page now creates or reconnects repositories,
+accepts private recovery records, displays sanitized destination/history/source
+status, manages explicit sources, runs backups and checks, and disconnects
+locally without touching remote snapshots. Its snapshot browser supports
+searchable exact file/subfolder selection, `$HOME` or alternate-root restore,
+and reviewed fail/skip/replace collision policies. Hourly, daily, or weekly
+session scheduling catches up after sleep/offline periods, aggregate progress
+remains path-free, and scheduled outcomes use privacy-safe notifications.
+Retention policies require an exact dry-run review and preview-bound first
+confirmation before automatic post-backup cleanup is enabled. Complete the
+disposable [trust test](docs/BACKUP_TRUST_TEST.md) before protecting real data.
+Keyboard layout, pointer sensitivity, natural scrolling, and tap-to-click remain
+machine-local; audio uses PipeWire directly, while Wi-Fi and Bluetooth hand off
+to the established connection and pairing flows. Saved Wi-Fi profiles can be
+reviewed and deliberately forgotten with a timed confirmation, and connection
+failures remain inline with an actionable reason. Bluetooth pairing presents
+PIN/passkey and authorization requests inside the shell, while paired-device
+removal uses the same deliberate confirmation pattern.
+
+Bar modules can be shown or hidden independently on primary and secondary
+displays from Cozy Settings → Appearance. The layout updates live, persists
+across shell restarts, and retains a fixed Cozy ordering to keep the bar calm.

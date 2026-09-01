@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from cozy_state import StateError, atomic_write_json, read_json
+from cozy_log import record_event
+from cozy_ipc import IpcError, hypr_json
+
+
+HOME = Path.home()
+CONFIG_ROOT = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
+STATE_DIR = CONFIG_ROOT / "cozy"
+STATE_FILE = STATE_DIR / "game-auto.json"
+RULES_FILE = STATE_DIR / "window-rules.json"
+MODE_FILE = STATE_DIR / "mode.json"
+MODE_HELPER = Path(__file__).with_name("cozy-mode")
+
+
+class GameAutoError(RuntimeError):
+    pass
+
+
+def atomic_json(path: Path, value: object) -> None:
+    atomic_write_json(path, value, pretty=True, sort_keys=True)
+
+
+def default_state() -> dict[str, object]:
+    return {
+        "version": 1,
+        "enabled": True,
+        "engaged": False,
+        "previousMode": "cozy",
+        "suppressed": False,
+        "matches": [],
+    }
+
+
+def load_json(path: Path, fallback: object) -> object:
+    return read_json(path, fallback)
+
+
+def load_state() -> dict[str, object]:
+    value = load_json(STATE_FILE, default_state())
+    if not isinstance(value, dict):
+        value = default_state()
+    state = default_state()
+    state.update(value)
+    state["enabled"] = bool(state["enabled"])
+    state["engaged"] = bool(state["engaged"])
+    state["suppressed"] = bool(state["suppressed"])
+    if state["previousMode"] not in ("cozy", "focus", "game"):
+        state["previousMode"] = "cozy"
+    return state
+
+
+def current_mode() -> str:
+    value = load_json(MODE_FILE, {})
+    mode = value.get("mode", "cozy") if isinstance(value, dict) else "cozy"
+    return mode if mode in ("cozy", "focus", "game") else "cozy"
+
+
+def automatic_patterns() -> list[tuple[str, re.Pattern[str]]]:
+    value = load_json(RULES_FILE, {"rules": []})
+    rules = value.get("rules", []) if isinstance(value, dict) else []
+    patterns: list[tuple[str, re.Pattern[str]]] = []
+    for rule in rules if isinstance(rules, list) else []:
+        if not isinstance(rule, dict) or not rule.get("game") or not rule.get("autoGame"):
+            continue
+        expression = str(rule.get("class", ""))
+        try:
+            patterns.append((str(rule.get("name") or expression), re.compile(expression)))
+        except re.error:
+            continue
+    return patterns
+
+
+def clients() -> list[dict[str, object]] | None:
+    fixture = os.environ.get("COZY_GAME_CLIENTS_FILE")
+    if fixture:
+        try:
+            value = json.loads(Path(fixture).read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError, OSError):
+            return None
+        return value if isinstance(value, list) else []
+    try:
+        value = hypr_json("clients", expected_type=list)
+    except IpcError:
+        return None
+    assert isinstance(value, list)
+    return value
+
+
+def matching_games() -> list[str] | None:
+    patterns = automatic_patterns()
+    observed_clients = clients()
+    if observed_clients is None:
+        return None
+    matches: list[str] = []
+    for client in observed_clients:
+        if not isinstance(client, dict) or bool(client.get("mapped", True)) is False:
+            continue
+        app_class = str(client.get("class", ""))
+        for name, pattern in patterns:
+            if pattern.search(app_class):
+                matches.append(name)
+                break
+    return list(dict.fromkeys(matches))
+
+
+def apply_mode(mode: str) -> None:
+    if os.environ.get("COZY_GAME_NO_APPLY") == "1":
+        value = load_json(MODE_FILE, {})
+        state = value if isinstance(value, dict) else {}
+        state["mode"] = mode
+        state.setdefault("quiet_before_mode", False)
+        atomic_json(MODE_FILE, state)
+        return
+    environment = dict(os.environ)
+    environment["COZY_GAME_AUTO"] = "1"
+    result = subprocess.run(
+        [str(MODE_HELPER), "set", mode], env=environment,
+        text=True, capture_output=True, check=False,
+    )
+    if result.returncode != 0:
+        raise GameAutoError(result.stderr.strip() or "Could not change desktop mode")
+
+
+def reconcile() -> dict[str, object]:
+    state = load_state()
+    matches = matching_games() if state["enabled"] else []
+    if matches is None:
+        return {
+            **state,
+            "mode": current_mode(),
+            "profileCount": len(automatic_patterns()),
+            "available": False,
+        }
+    state["matches"] = matches
+    mode = current_mode()
+    transition = None
+
+    if not matches:
+        state["suppressed"] = False
+        if state["engaged"]:
+            previous = str(state["previousMode"])
+            state["engaged"] = False
+            if mode == "game":
+                apply_mode(previous)
+                mode = previous
+            transition = "automatic_restored"
+    elif state["enabled"] and not state["suppressed"] and not state["engaged"]:
+        if mode != "game":
+            state["previousMode"] = mode
+            state["engaged"] = True
+            atomic_json(STATE_FILE, state)
+            apply_mode("game")
+            mode = "game"
+            transition = "automatic_engaged"
+
+    atomic_json(STATE_FILE, state)
+    if transition == "automatic_engaged":
+        record_event("game_auto", transition, outcome="engaged")
+    elif transition == "automatic_restored":
+        record_event("game_auto", transition, outcome="restored")
+    return {**state, "mode": mode, "profileCount": len(automatic_patterns()), "available": True}
+
+
+def manual_mode(_mode: str) -> dict[str, object]:
+    state = load_state()
+    overridden = False
+    if state["engaged"]:
+        state["engaged"] = False
+        state["suppressed"] = True
+        overridden = True
+    atomic_json(STATE_FILE, state)
+    if overridden:
+        record_event("game_auto", "manual_override", outcome="suppressed")
+    return state
+
+
+def set_enabled(enabled: bool) -> dict[str, object]:
+    state = load_state()
+    state["enabled"] = enabled
+    atomic_json(STATE_FILE, state)
+    record_event(
+        "game_auto", "setting_changed", outcome="enabled" if enabled else "disabled"
+    )
+    return reconcile()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Reconcile opt-in automatic Game mode")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status")
+    commands.add_parser("reconcile")
+    enabled_parser = commands.add_parser("set-enabled")
+    enabled_parser.add_argument("value", choices=("on", "off"))
+    manual_parser = commands.add_parser("manual")
+    manual_parser.add_argument("mode", choices=("cozy", "focus", "game"))
+    arguments = parser.parse_args()
+
+    if arguments.command == "status":
+        state = load_state()
+        matches = matching_games() if state["enabled"] else []
+        available = matches is not None
+        if matches is not None:
+            state["matches"] = matches
+        print(json.dumps({**state, "mode": current_mode(),
+            "profileCount": len(automatic_patterns()), "available": available}))
+    elif arguments.command == "reconcile":
+        print(json.dumps(reconcile()))
+    elif arguments.command == "set-enabled":
+        print(json.dumps(set_enabled(arguments.value == "on")))
+    elif arguments.command == "manual":
+        print(json.dumps(manual_mode(arguments.mode)))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (GameAutoError, StateError) as error:
+        record_event("game_auto", "operation_failed", severity="error", outcome="failure", code=1)
+        print(f"cozy-game-auto: {error}", file=sys.stderr)
+        raise SystemExit(1)

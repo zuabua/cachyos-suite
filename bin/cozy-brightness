@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+
+
+BUS_PATTERN = re.compile(r"^\d{1,4}$")
+FINGERPRINT_PATTERN = re.compile(r"^[0-9a-f]{16}$")
+DISPLAY_PATTERN = re.compile(r"^Display\s+(\d+)\s*$")
+BUS_LINE_PATTERN = re.compile(r"^I2C bus:\s*/dev/i2c-(\d+)\s*$")
+MONITOR_LINE_PATTERN = re.compile(r"^Monitor:\s*(.+?)\s*$")
+VALUE_PATTERN = re.compile(r"^VCP\s+10\s+C\s+(\d+)\s+(\d+)\s*$")
+
+
+class BrightnessError(RuntimeError):
+    pass
+
+
+def run_ddcutil(arguments: list[str], timeout: int = 15) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            ["ddcutil", "--noconfig", *arguments],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except FileNotFoundError as error:
+        raise BrightnessError("ddcutil is not installed.") from error
+    except subprocess.TimeoutExpired as error:
+        raise BrightnessError("The monitor did not answer DDC/CI in time.") from error
+
+
+def friendly_error(result: subprocess.CompletedProcess[str], fallback: str) -> str:
+    detail = (result.stderr or result.stdout or "").strip()
+    lowered = detail.lower()
+    if "permission denied" in lowered or "insufficient permissions" in lowered:
+        return "Permission to access the monitor's I²C bus was denied."
+    if "no monitor detected" in lowered or "no displays found" in lowered:
+        return "No DDC/CI-capable external monitor was detected."
+    if "unsupported" in lowered:
+        return "This monitor does not expose brightness through DDC/CI."
+    if "retries" in lowered or "communication" in lowered:
+        return "The monitor stopped responding over DDC/CI."
+    lines = [line.strip() for line in detail.splitlines() if line.strip()]
+    return (lines[-1][:220] if lines else fallback)
+
+
+def parse_detect(output: str) -> list[dict[str, object]]:
+    monitors: list[dict[str, object]] = []
+    current: dict[str, object] | None = None
+    for raw_line in output.splitlines() + ["Display end"]:
+        line = raw_line.strip()
+        display_match = DISPLAY_PATTERN.fullmatch(line)
+        if display_match or line == "Display end":
+            if current is not None and "bus" in current:
+                monitors.append(current)
+            current = {"display": int(display_match.group(1))} if display_match else None
+            continue
+        if current is None:
+            continue
+        bus_match = BUS_LINE_PATTERN.fullmatch(line)
+        if bus_match:
+            current["bus"] = bus_match.group(1)
+            continue
+        monitor_match = MONITOR_LINE_PATTERN.fullmatch(line)
+        if monitor_match:
+            identifier = monitor_match.group(1)
+            parts = identifier.split(":", 2)
+            current["manufacturer"] = parts[0].strip() if parts else ""
+            current["model"] = parts[1].strip() if len(parts) > 1 else identifier
+            current["serial"] = parts[2].strip() if len(parts) > 2 else ""
+    return monitors
+
+
+def monitor_fingerprint(monitor: dict[str, object]) -> str:
+    identity = "\0".join(str(monitor.get(key, "")) for key in (
+        "manufacturer", "model", "serial"
+    ))
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+
+
+def query_monitor(monitor: dict[str, object]) -> dict[str, object]:
+    bus = str(monitor["bus"])
+    value = dict(monitor)
+    value["id"] = f"i2c-{bus}"
+    value["fingerprint"] = monitor_fingerprint(value)
+    value["name"] = str(value.get("model") or f"External display {value.get('display', '')}")
+    try:
+        result = run_ddcutil(["getvcp", "10", "--brief", "--bus", bus], timeout=10)
+    except BrightnessError as error:
+        value.update({
+            "controllable": False,
+            "brightness": 0,
+            "current": 0,
+            "maximum": 0,
+            "error": str(error),
+        })
+        return value
+    match = next(
+        (VALUE_PATTERN.fullmatch(line.strip()) for line in result.stdout.splitlines()
+         if VALUE_PATTERN.fullmatch(line.strip())),
+        None,
+    )
+    if result.returncode != 0 or match is None:
+        value.update({
+            "controllable": False,
+            "brightness": 0,
+            "current": 0,
+            "maximum": 0,
+            "error": friendly_error(result, "Brightness is unavailable on this monitor."),
+        })
+        return value
+    current = int(match.group(1))
+    maximum = int(match.group(2))
+    if maximum <= 0:
+        value.update({
+            "controllable": False,
+            "brightness": 0,
+            "current": current,
+            "maximum": maximum,
+            "error": "The monitor reported an invalid brightness range.",
+        })
+        return value
+    value.update({
+        "controllable": True,
+        "brightness": max(0, min(1, current / maximum)),
+        "current": current,
+        "maximum": maximum,
+        "error": "",
+    })
+    return value
+
+
+def status() -> dict[str, object]:
+    if shutil.which("ddcutil") is None:
+        return {
+            "version": 1,
+            "tool_available": False,
+            "monitors": [],
+            "error": "External brightness support requires ddcutil.",
+        }
+    result = run_ddcutil(["detect", "--brief"], timeout=20)
+    detected = parse_detect(result.stdout)
+    if not detected:
+        error = ""
+        if result.returncode != 0:
+            error = friendly_error(result, "Could not scan external monitors over DDC/CI.")
+        return {"version": 1, "tool_available": True, "monitors": [], "error": error}
+    return {
+        "version": 1,
+        "tool_available": True,
+        "monitors": [query_monitor(monitor) for monitor in detected],
+        "error": "",
+    }
+
+
+def set_brightness(bus: str, fingerprint: str, percentage: int) -> dict[str, object]:
+    if not BUS_PATTERN.fullmatch(bus):
+        raise BrightnessError("The external-monitor bus identifier is invalid.")
+    if not FINGERPRINT_PATTERN.fullmatch(fingerprint):
+        raise BrightnessError("The external-monitor identity is invalid.")
+    if not 1 <= percentage <= 100:
+        raise BrightnessError("External brightness must be between 1 and 100 percent.")
+    current_status = status()
+    monitor = next(
+        (item for item in current_status["monitors"]
+         if str(item.get("bus")) == bus and item.get("fingerprint") == fingerprint),
+        None,
+    )
+    if monitor is None:
+        raise BrightnessError("That external monitor disconnected or changed. Refresh and try again.")
+    if not monitor.get("controllable"):
+        raise BrightnessError(str(monitor.get("error") or "That monitor does not support DDC/CI brightness."))
+    maximum = int(monitor["maximum"])
+    raw_value = max(1, min(maximum, round(percentage * maximum / 100)))
+    result = run_ddcutil(
+        ["setvcp", "10", str(raw_value), "--bus", bus, "--verify"], timeout=15
+    )
+    if result.returncode != 0:
+        raise BrightnessError(friendly_error(result, "Could not change external brightness."))
+    updated = query_monitor(monitor)
+    if not updated.get("controllable"):
+        raise BrightnessError(str(updated.get("error") or "Could not verify external brightness."))
+    return {"version": 1, "updated": updated}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Manage internal and DDC/CI display brightness")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status")
+    setter = commands.add_parser("set")
+    setter.add_argument("bus")
+    setter.add_argument("fingerprint")
+    setter.add_argument("percentage", type=int)
+    arguments = parser.parse_args()
+    value = status() if arguments.command == "status" else set_brightness(
+        arguments.bus, arguments.fingerprint, arguments.percentage
+    )
+    print(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BrightnessError as error:
+        print(f"cozy-brightness: {error}", file=sys.stderr)
+        raise SystemExit(2)

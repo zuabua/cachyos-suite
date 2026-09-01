@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Cozy Settings
+Comment=Configure the Cozy desktop
+Exec=cozy settings
+Icon=preferences-system
+Categories=Settings;DesktopSettings;
+Keywords=cozy;settings;preferences;desktop;workspace;theme;power;notifications;gaming;
+Terminal=false
+StartupNotify=false

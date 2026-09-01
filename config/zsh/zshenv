@@ -1,0 +1,3 @@
+# Point Zsh at the suite-managed configuration without relocating other XDG
+# paths. This file is linked to ~/.zshenv by the bootstrap installer.
+export ZDOTDIR="${XDG_CONFIG_HOME:-${HOME}/.config}/zsh"

@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from cozy_notify import NotificationError, NotificationRequest, deliver, delivery_status
+
+
+MAX_PAYLOAD_BYTES = 16384
+
+
+def compact(value: object) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
+def read_request() -> NotificationRequest:
+    payload = sys.stdin.read(MAX_PAYLOAD_BYTES + 1)
+    if len(payload.encode("utf-8")) > MAX_PAYLOAD_BYTES:
+        raise ValueError("Notification request is too large")
+    try:
+        value = json.loads(payload)
+    except json.JSONDecodeError as error:
+        raise ValueError("Notification request must be JSON") from error
+    if not isinstance(value, dict):
+        raise ValueError("Notification request must be an object")
+    return NotificationRequest.from_mapping(value)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Deliver a Cozy desktop notification")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("send")
+    commands.add_parser("status")
+    arguments = parser.parse_args()
+
+    if arguments.command == "status":
+        print(compact(delivery_status()))
+        return 0
+    try:
+        result = deliver(read_request())
+    except ValueError:
+        print(compact({"delivered": False, "reason": "invalid request", "code": 2}))
+        return 2
+    except NotificationError as error:
+        print(compact({"delivered": False, "reason": error.reason, "code": error.code}))
+        return 1
+    print(compact(result.as_dict()))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,5 +1,4 @@
 import QtQuick
-import Quickshell
 import Quickshell.Hyprland
 import "../theme"
 
@@ -7,6 +6,7 @@ Rectangle {
     id: root
 
     required property int workspaceId
+    property color barTextColor: Theme.barText
     property var workspace: findWorkspace()
     readonly property bool active: workspace !== null && workspace.active
     readonly property bool occupied: workspace !== null && workspace.toplevels.values.length > 0
@@ -32,12 +32,14 @@ Rectangle {
             Hyprland.dispatch("workspace " + workspaceId);
     }
 
-    implicitWidth: active ? 32 : 24
-    implicitHeight: 24
-    radius: 12
-    color: active ? Theme.accent : (hover.hovered ? Theme.surfaceHover : "transparent")
+    implicitWidth: active || occupied ? 32 : 24
+    implicitHeight: active || occupied ? 28 : 24
+    radius: active || occupied ? Theme.radiusSmall : Theme.radiusLarge
+    color: active ? Theme.barAccent : (occupied
+        ? (Theme.monochromeBar ? Theme.withAlpha(root.barTextColor, "22") : Theme.accentSoft)
+        : (hover.hovered ? Theme.surfaceHover : "transparent"))
     border.width: occupied && !active ? 1 : 0
-    border.color: Theme.sage
+    border.color: Theme.monochromeBar ? root.barTextColor : Theme.sage
 
     Behavior on implicitWidth {
         NumberAnimation { duration: Theme.animationNormal; easing.type: Easing.OutCubic }
@@ -48,29 +50,25 @@ Rectangle {
 
     Text {
         anchors.centerIn: parent
+        // The occupancy marker adds visual weight below the label; a tiny
+        // optical nudge keeps workspace numbers centered in the pill.
+        anchors.verticalCenterOffset: root.active || root.occupied ? 0 : 2
+        visible: !Theme.monochromeBar || !root.active
         text: root.workspaceId
-        color: root.active ? Theme.background : Theme.textMuted
+        color: root.active && !Theme.monochromeBar ? Theme.barActiveText
+            : Theme.monochromeBar ? root.barTextColor : Theme.textMuted
         font.family: Theme.monoFamily
-        font.pixelSize: 11
-        font.weight: root.active ? Font.DemiBold : Font.Medium
+        font.pixelSize: Theme.barFontSize(11)
+        font.weight: root.active ? Theme.strongWeight : Theme.mediumWeight
     }
 
     Rectangle {
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 3
-        width: root.active ? 10 : 4
-        height: 2
-        radius: 1
-        color: root.active ? Theme.background : Theme.sage
-        opacity: root.active || root.occupied ? 0.9 : 0
-
-        Behavior on width {
-            NumberAnimation { duration: Theme.animationNormal; easing.type: Easing.OutCubic }
-        }
-        Behavior on opacity {
-            NumberAnimation { duration: Theme.animationFast }
-        }
+        anchors.centerIn: parent
+        visible: Theme.monochromeBar && root.active
+        width: 10
+        height: 10
+        radius: Theme.styledRadius(2, 0)
+        color: root.barTextColor
     }
 
     HoverHandler { id: hover }

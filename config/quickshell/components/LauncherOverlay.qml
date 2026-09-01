@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import "../theme"
 
@@ -7,31 +8,300 @@ PanelWindow {
     id: root
 
     required property var targetScreen
+    required property var controller
     property string query: ""
     property int selectedIndex: 0
-    readonly property var applications: [
-        { "symbol": ">_", "title": "Kitty", "detail": "Terminal" },
-        { "symbol": "F", "title": "Files", "detail": "Browse this machine" },
-        { "symbol": "W", "title": "Firefox", "detail": "Browse the web" },
-        { "symbol": "S", "title": "Steam", "detail": "Games library" },
-        { "symbol": "·", "title": "Settings", "detail": "Shape your cozy space" }
+    property string activeMode: "all"
+    property var pendingResult: null
+    property bool launchBusy: false
+    property string launchError: ""
+    property string processError: ""
+    property bool launchDismissed: false
+    readonly property int resultLimit: 7
+    readonly property var modes: ["all", "apps", "settings", "files", "actions"]
+    readonly property var settingsEntries: [
+        { "page": "overview", "title": "Cozy Settings", "detail": "Desktop overview", "keywords": "home control panel" },
+        { "page": "appearance", "title": "Appearance Settings", "detail": "Themes, wallpaper and atmosphere", "keywords": "color blur palette" },
+        { "page": "audio", "title": "Audio Settings", "detail": "Output, microphone and volume", "keywords": "sound speaker mute" },
+        { "page": "connectivity", "title": "Connectivity Settings", "detail": "Wi-Fi and Bluetooth", "keywords": "network wireless devices" },
+        { "page": "input", "title": "Input Settings", "detail": "Keyboard layout, pointer and touchpad", "keywords": "mouse sensitivity natural scroll" },
+        { "page": "keyboard", "title": "Keyboard Shortcuts", "detail": "Registered keys and actions", "keywords": "bindings hotkeys" },
+        { "page": "displays", "title": "Display Settings", "detail": "Monitor layout and scaling", "keywords": "screen primary secondary scale" },
+        { "page": "applications", "title": "Application Settings", "detail": "Default workspace placement", "keywords": "windows rules workspace" },
+        { "page": "power", "title": "Power Settings", "detail": "Idle, lock and suspend", "keywords": "battery sleep" },
+        { "page": "notifications", "title": "Notification Settings", "detail": "Quiet mode and history", "keywords": "alerts" },
+        { "page": "gaming", "title": "Gaming Settings", "detail": "Gaming mode and readiness", "keywords": "performance games" },
+        { "page": "backup", "title": "Backup Settings", "detail": "Encrypted Backblaze protection", "keywords": "cloud restic b2 restore recovery files folders snapshots" },
+        { "page": "system", "title": "System Settings", "detail": "Hardware and diagnostics", "keywords": "doctor gpu version" }
     ]
-    readonly property var filteredApplications: applications.filter(function(application) {
-        const needle = root.query.toLowerCase();
-        return needle.length === 0
-            || application.title.toLowerCase().includes(needle)
-            || application.detail.toLowerCase().includes(needle);
-    })
+    readonly property var actionEntries: [
+        { "id": "lock", "title": "Lock Screen", "detail": "Secure this session", "keywords": "sleep security", "icon": "system-lock-screen-symbolic", "command": ["loginctl", "lock-session"] },
+        { "id": "wallpaper", "title": "Choose Wallpaper", "detail": "Open the wallpaper library", "keywords": "background image", "icon": "preferences-desktop-wallpaper-symbolic", "command": ["qs", "ipc", "call", "wallpaper", "toggle"] },
+        { "id": "clipboard", "title": "Open Clipboard", "detail": "Search clipboard history", "keywords": "copy paste", "icon": "edit-paste-symbolic", "command": ["qs", "ipc", "call", "clipboard", "toggle"] },
+        { "id": "keybinds", "title": "Show Keyboard Shortcuts", "detail": "Open the keybind drawer", "keywords": "keys bindings help", "icon": "input-keyboard-symbolic", "command": ["qs", "ipc", "call", "keybinds", "toggle"] },
+        { "id": "ocr-mixed", "title": "Copy Text from Screen", "detail": "Japanese + English OCR", "keywords": "ocr screenshot recognize scan japanese english", "icon": "edit-copy-symbolic", "command": [root.controller.helperRoot + "/cozy-capture", "ocr"], "detached": true },
+        { "id": "ocr-japanese", "title": "Copy Japanese Text", "detail": "Horizontal Japanese OCR", "keywords": "ocr screenshot recognize scan 日本語", "icon": "edit-copy-symbolic", "command": [root.controller.helperRoot + "/cozy-capture", "ocr-japanese"], "detached": true },
+        { "id": "ocr-vertical", "title": "Copy Vertical Japanese Text", "detail": "Vertical Japanese OCR", "keywords": "ocr screenshot recognize scan japanese vertical 縦書き", "icon": "edit-copy-symbolic", "command": [root.controller.helperRoot + "/cozy-capture", "ocr-vertical"], "detached": true },
+        { "id": "quiet", "title": "Toggle Quiet Mode", "detail": "Pause ordinary notification interruptions", "keywords": "notifications do not disturb", "icon": "notifications-disabled-symbolic", "command": ["qs", "ipc", "call", "notifications", "toggle"] },
+        { "id": "cozy-mode", "title": "Use Cozy Mode", "detail": "Restore the normal desktop presentation", "keywords": "normal default", "icon": "weather-clear-night-symbolic", "command": [root.controller.helperRoot + "/cozy-mode", "set", "cozy"] },
+        { "id": "focus-mode", "title": "Use Focus Mode", "detail": "Reduce motion and interruptions", "keywords": "work concentrate", "icon": "preferences-system-time-symbolic", "command": [root.controller.helperRoot + "/cozy-mode", "set", "focus"] },
+        { "id": "game-mode", "title": "Use Gaming Mode", "detail": "Apply the low-overhead presentation", "keywords": "performance games", "icon": "applications-games-symbolic", "command": [root.controller.helperRoot + "/cozy-mode", "set", "game"] }
+    ]
+    readonly property var results: buildResults()
 
-    function open() {
-        query = "";
+    function normalizeText(value) {
+        return String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    }
+
+    function fuzzyFieldScore(value, needle) {
+        const text = root.normalizeText(value);
+        if (text.length === 0)
+            return 10000;
+        if (text === needle)
+            return 0;
+        if (text.startsWith(needle))
+            return 4 + Math.min(8, text.length - needle.length) * 0.08;
+        const words = text.split(/[\s._-]+/).filter(function(word) { return word.length > 0; });
+        const wordIndex = words.findIndex(function(word) { return word.startsWith(needle); });
+        if (wordIndex >= 0)
+            return 9 + wordIndex * 0.5;
+        const containedAt = text.indexOf(needle);
+        if (containedAt >= 0)
+            return 16 + containedAt * 0.18;
+
+        let textIndex = 0;
+        let previousMatch = -1;
+        let gaps = 0;
+        let firstMatch = -1;
+        let boundaryMatches = 0;
+        for (let needleIndex = 0; needleIndex < needle.length; needleIndex++) {
+            const found = text.indexOf(needle.charAt(needleIndex), textIndex);
+            if (found < 0)
+                return 10000;
+            if (firstMatch < 0)
+                firstMatch = found;
+            if (previousMatch >= 0)
+                gaps += found - previousMatch - 1;
+            if (found === 0 || /[\s._-]/.test(text.charAt(found - 1)))
+                boundaryMatches += 1;
+            previousMatch = found;
+            textIndex = found + 1;
+        }
+        return 31 + firstMatch * 0.35 + gaps * 0.9 - boundaryMatches * 1.6;
+    }
+
+    function matchScore(application, needle) {
+        if (needle.length === 0)
+            return 0;
+        const tokens = needle.split(/\s+/).filter(function(token) { return token.length > 0; });
+        const name = root.normalizeText(application.name);
+        const generic = root.normalizeText(application.genericName);
+        const keywords = root.normalizeText(application.keywords.join(" "));
+        const comment = root.normalizeText(application.comment);
+        const identifier = root.normalizeText(application.id.replace(/\.desktop$/, ""));
+        const wholeNameScore = root.fuzzyFieldScore(name, needle);
+        let total = wholeNameScore < 10000 ? wholeNameScore * 0.35 : 0;
+
+        for (let index = 0; index < tokens.length; index++) {
+            const token = tokens[index];
+            const tokenScore = Math.min(
+                root.fuzzyFieldScore(name, token),
+                root.fuzzyFieldScore(generic, token) + 3,
+                root.fuzzyFieldScore(keywords, token) + 5,
+                root.fuzzyFieldScore(identifier, token) + 6,
+                root.fuzzyFieldScore(comment, token) + 9
+            );
+            if (tokenScore >= 10000)
+                return 10000;
+            total += tokenScore;
+        }
+        return total;
+    }
+
+    function usageScore(application) {
+        const usage = root.controller.usage(application.id);
+        const count = Number(usage.count || 0);
+        const age = Math.max(0, Math.floor(Date.now() / 1000) - Number(usage.last_used || 0));
+        const frequency = Math.min(12, Math.log(count + 1) * 3.2);
+        const recency = age < 86400 ? 10 : age < 604800 ? 7 : age < 2592000 ? 3 : 0;
+        return frequency + recency;
+    }
+
+    function usageHint(application) {
+        const usage = root.controller.usage(application.id);
+        const age = Math.max(0, Math.floor(Date.now() / 1000) - Number(usage.last_used || 0));
+        if (Number(usage.last_used || 0) > 0 && age < 86400)
+            return "recent";
+        if (Number(usage.count || 0) >= 4)
+            return "frequent";
+        return "";
+    }
+
+    function genericScore(entry, needle) {
+        if (needle.length === 0)
+            return 0;
+        const tokens = needle.split(/\s+/).filter(function(token) { return token.length > 0; });
+        let total = 0;
+        for (let index = 0; index < tokens.length; index++) {
+            const score = Math.min(
+                root.fuzzyFieldScore(entry.title, tokens[index]),
+                root.fuzzyFieldScore(entry.detail, tokens[index]) + 4,
+                root.fuzzyFieldScore(entry.keywords || "", tokens[index]) + 6
+            );
+            if (score >= 10000)
+                return 10000;
+            total += score;
+        }
+        return total;
+    }
+
+    function filterApplications() {
+        const needle = root.normalizeText(root.query.trim());
+        const matches = DesktopEntries.applications.values.map(function(application) {
+            return {
+                "application": application,
+                "match": root.matchScore(application, needle),
+                "usage": root.usageScore(application)
+            };
+        }).filter(function(result) {
+            return needle.length === 0 || result.match < 10000;
+        });
+
+        matches.sort(function(left, right) {
+            if (needle.length > 0) {
+                const scoreDifference = (left.match - Math.min(10, left.usage * 0.45))
+                    - (right.match - Math.min(10, right.usage * 0.45));
+                if (scoreDifference !== 0)
+                    return scoreDifference;
+            } else if (left.usage !== right.usage) {
+                return right.usage - left.usage;
+            }
+            return left.application.name.localeCompare(right.application.name);
+        });
+        return matches.slice(0, root.resultLimit).map(function(result) { return result.application; });
+    }
+
+    function buildResults() {
+        const needle = root.normalizeText(root.query.trim());
+        let values = [];
+        if (root.activeMode === "all" || root.activeMode === "apps") {
+            DesktopEntries.applications.values.forEach(function(application) {
+                const match = root.matchScore(application, needle);
+                if (needle.length === 0 || match < 10000) {
+                    const usage = root.usageScore(application);
+                    values.push({ "kind": "application", "title": application.name,
+                        "detail": application.genericName || application.comment || "Application",
+                        "icon": application.icon, "hint": root.usageHint(application),
+                        "application": application,
+                        "score": needle.length > 0 ? match - Math.min(10, usage * 0.45) : 12 - usage });
+                }
+            });
+        }
+        if ((needle.length > 0 || root.activeMode !== "all")
+                && (root.activeMode === "all" || root.activeMode === "settings")) {
+            root.settingsEntries.forEach(function(entry) {
+                const score = root.genericScore(entry, needle);
+                if (needle.length === 0 || score < 10000)
+                    values.push({ "kind": "setting", "title": entry.title, "detail": entry.detail,
+                        "icon": "preferences-system-symbolic", "hint": "setting", "page": entry.page, "score": score + 1 });
+            });
+        }
+        if ((needle.length > 0 || root.activeMode !== "all")
+                && (root.activeMode === "all" || root.activeMode === "actions")) {
+            root.actionEntries.forEach(function(entry) {
+                const score = root.genericScore(entry, needle);
+                if (needle.length === 0 || score < 10000)
+                    values.push({ "kind": "action", "title": entry.title, "detail": entry.detail,
+                        "icon": entry.icon, "hint": "action", "command": entry.command,
+                        "detached": entry.detached === true, "score": score + 2 });
+            });
+        }
+        if (root.activeMode === "all" || root.activeMode === "files") {
+            root.controller.recentFiles.forEach(function(file, index) {
+                const entry = { "title": file.name, "detail": file.folder + " · " + file.path, "keywords": file.path };
+                const score = root.genericScore(entry, needle);
+                if (needle.length === 0 || score < 10000)
+                    values.push({ "kind": "file", "title": file.name, "detail": entry.detail,
+                        "icon": "text-x-generic-symbolic", "hint": "recent", "uri": file.uri,
+                        "score": needle.length > 0 ? score + 3 : 8 + index * 0.2 });
+            });
+        }
+        const calculation = root.controller.calculation;
+        const expression = root.query.trim().replace(/^=/, "").trim();
+        if ((root.activeMode === "all" || root.activeMode === "actions")
+                && calculation.valid && calculation.expression === expression) {
+            values.push({ "kind": "calculation", "title": calculation.result,
+                "detail": calculation.expression + " = " + calculation.result,
+                "icon": "accessories-calculator-symbolic", "hint": "copy",
+                "value": calculation.result, "score": -20 });
+        }
+        values.sort(function(left, right) {
+            if (left.score !== right.score)
+                return left.score - right.score;
+            return left.title.localeCompare(right.title);
+        });
+        return values.slice(0, root.resultLimit);
+    }
+
+    function activate(result) {
+        if (!result || root.launchBusy)
+            return;
+        let command = [root.controller.helperPath, "execute"];
+        if (result.detached === true)
+            command.push("--detach");
+        if (result.kind === "application") {
+            command = command.concat(["application", result.application.id]);
+        } else if (result.kind === "setting") {
+            command = command.concat(["setting", result.page]);
+        } else if (result.kind === "file") {
+            command = command.concat(["file", result.uri]);
+        } else if (result.kind === "calculation") {
+            command = command.concat(["copy", result.value]);
+        } else if (result.kind === "action") {
+            command = command.concat(["command", result.title, "--"]).concat(result.command);
+        } else {
+            return;
+        }
+        root.pendingResult = result;
+        root.launchError = "";
+        root.processError = "";
+        root.launchDismissed = false;
+        root.launchBusy = true;
+        if (result.detached === true)
+            root.visible = false;
+        launchProcess.exec(command);
+    }
+
+    function launchSelected() {
+        if (root.results.length > 0)
+            root.activate(root.results[root.selectedIndex]);
+    }
+
+    function open(searchText) {
+        if (launchProcess.running)
+            return;
+        root.controller.refresh();
+        root.launchError = "";
+        root.launchBusy = false;
+        root.pendingResult = null;
+        query = searchText || "";
+        activeMode = "all";
         selectedIndex = 0;
         visible = true;
         searchInput.forceActiveFocus();
     }
 
     function close() {
+        if (launchProcess.running)
+            launchDismissed = true;
         visible = false;
+        launchError = "";
+    }
+
+    function cycleMode(direction) {
+        const current = root.modes.indexOf(root.activeMode);
+        root.activeMode = root.modes[(current + direction + root.modes.length) % root.modes.length];
+        root.selectedIndex = 0;
     }
 
     screen: targetScreen
@@ -44,36 +314,54 @@ PanelWindow {
     exclusiveZone: 0
     color: "#720d0b0c"
     visible: false
-    WlrLayershell.namespace: "cozy-launcher"
+    WlrLayershell.namespace: Theme.monochromeBar
+        ? "cozy-launcher-flat" : "cozy-launcher"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
+    Shortcut { sequence: "Escape"; onActivated: root.close() }
     TapHandler { onTapped: root.close() }
 
-    GlassSurface {
+    Process {
+        id: launchProcess
+        stderr: StdioCollector {
+            onStreamFinished: {
+                root.processError = text.trim().replace(/^cozy-launcher:\s*/, "");
+            }
+        }
+        onExited: function(exitCode) {
+            root.launchBusy = false;
+            if (exitCode === 0) {
+                if (root.pendingResult !== null && root.pendingResult.kind === "application")
+                    root.controller.record(root.pendingResult.application.id);
+                root.pendingResult = null;
+                root.close();
+                return;
+            }
+            if (root.launchDismissed) {
+                root.pendingResult = null;
+                return;
+            }
+            root.launchError = root.processError.length > 0
+                ? root.processError : "The selected item could not be opened.";
+            root.visible = true;
+            searchInput.forceActiveFocus();
+        }
+    }
+
+    OverlaySurface {
         id: drawer
+        shown: root.visible
         anchors.horizontalCenter: parent.horizontalCenter
         y: Math.round(parent.height * 0.19)
         width: 596
-        height: Math.max(212, Math.min(466, resultsColumn.height + 158))
-        radius: 28
-        color: Theme.surfaceRaised
-        scale: root.visible ? 1 : 0.96
-        opacity: root.visible ? 1 : 0
-        transformOrigin: Item.Top
+        height: Math.max(212, Math.min(610, parent.height - y - 64,
+            resultsColumn.height + launchFeedback.height + 158))
+        radius: Theme.radiusLarge
 
         Behavior on height {
             NumberAnimation { duration: Theme.animationNormal; easing.type: Easing.OutCubic }
         }
-        Behavior on scale {
-            NumberAnimation { duration: Theme.animationNormal; easing.type: Easing.OutBack }
-        }
-        Behavior on opacity {
-            NumberAnimation { duration: Theme.animationFast; easing.type: Easing.OutCubic }
-        }
-
-        TapHandler { }
-
         Column {
             anchors.fill: parent
             anchors.margins: Theme.spaceXl
@@ -82,7 +370,7 @@ PanelWindow {
             Rectangle {
                 width: parent.width
                 height: 54
-                radius: 18
+                radius: Theme.radiusMedium
                 color: Theme.surface
                 border.width: 1
                 border.color: searchInput.activeFocus ? Theme.accentBorder : Theme.border
@@ -95,7 +383,8 @@ PanelWindow {
                     text: "⌕"
                     color: Theme.sage
                     font.family: Theme.monoFamily
-                    font.pixelSize: 18
+                    font.weight: Theme.bodyWeight
+                    font.pixelSize: Theme.fontSize(18)
                 }
 
                 TextInput {
@@ -110,10 +399,13 @@ PanelWindow {
                     selectionColor: Theme.accent
                     selectedTextColor: Theme.background
                     font.family: Theme.fontFamily
-                    font.pixelSize: 16
+                    font.weight: Theme.bodyWeight
+                    font.pixelSize: Theme.fontSize(16)
                     onTextChanged: {
                         root.query = text;
                         root.selectedIndex = 0;
+                        root.launchError = "";
+                        calculatorDebounce.restart();
                     }
 
                     Keys.onPressed: function(event) {
@@ -121,10 +413,16 @@ PanelWindow {
                             root.close();
                             event.accepted = true;
                         } else if (event.key === Qt.Key_Down) {
-                            root.selectedIndex = Math.min(root.filteredApplications.length - 1, root.selectedIndex + 1);
+                            root.selectedIndex = Math.min(Math.max(0, root.results.length - 1), root.selectedIndex + 1);
                             event.accepted = true;
                         } else if (event.key === Qt.Key_Up) {
                             root.selectedIndex = Math.max(0, root.selectedIndex - 1);
+                            event.accepted = true;
+                        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                            root.launchSelected();
+                            event.accepted = true;
+                        } else if (event.key === Qt.Key_Tab) {
+                            root.cycleMode(event.modifiers & Qt.ShiftModifier ? -1 : 1);
                             event.accepted = true;
                         }
                     }
@@ -138,7 +436,8 @@ PanelWindow {
                     color: Theme.textMuted
                     opacity: 0.62
                     font.family: Theme.fontFamily
-                    font.pixelSize: 16
+                    font.weight: Theme.bodyWeight
+                    font.pixelSize: Theme.fontSize(16)
                 }
             }
 
@@ -146,27 +445,78 @@ PanelWindow {
                 spacing: Theme.spaceSm
 
                 Repeater {
-                    model: ["apps", "files", "commands", "math"]
+                    model: root.modes
 
                     Rectangle {
                         required property int index
                         required property string modelData
                         width: modeText.implicitWidth + Theme.spaceLg
                         height: 26
-                        radius: 13
-                        color: index === 0 ? Theme.accentSoft : "transparent"
+                        radius: Math.min(height / 2, Theme.radiusSmall)
+                        color: root.activeMode === modelData ? Theme.accentSoft : "transparent"
                         border.width: 1
-                        border.color: index === 0 ? Theme.accentBorder : Theme.border
+                        border.color: root.activeMode === modelData ? Theme.accentBorder : Theme.border
 
                         Text {
                             id: modeText
                             anchors.centerIn: parent
                             text: modelData
-                            color: index === 0 ? Theme.accent : Theme.textMuted
+                            color: root.activeMode === modelData ? Theme.accent : Theme.textMuted
                             font.family: Theme.fontFamily
-                            font.pixelSize: 10
-                            font.weight: Font.DemiBold
+                            font.pixelSize: Theme.fontSize(10)
+                            font.weight: Theme.strongWeight
                         }
+
+                        TapHandler {
+                            onTapped: {
+                                root.activeMode = modelData;
+                                root.selectedIndex = 0;
+                                searchInput.forceActiveFocus();
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                id: launchFeedback
+                width: parent.width
+                height: visible ? 48 : 0
+                visible: root.launchBusy || root.launchError.length > 0
+                radius: Theme.radiusMedium
+                color: root.launchError.length > 0 ? Theme.withAlpha(Theme.danger, "18") : Theme.surface
+                border.width: 1
+                border.color: root.launchError.length > 0 ? Theme.withAlpha(Theme.danger, "65") : Theme.border
+
+                Column {
+                    anchors.left: parent.left
+                    anchors.leftMargin: Theme.spaceLg
+                    anchors.right: parent.right
+                    anchors.rightMargin: Theme.spaceLg
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+
+                    Text {
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: root.launchBusy
+                            ? "Opening " + (root.pendingResult ? root.pendingResult.title : "selection") + "…"
+                            : "Couldn’t open " + (root.pendingResult ? root.pendingResult.title : "that selection")
+                        color: root.launchError.length > 0 ? Theme.danger : Theme.text
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSize(11)
+                        font.weight: Theme.strongWeight
+                    }
+
+                    Text {
+                        width: parent.width
+                        elide: Text.ElideRight
+                        visible: root.launchError.length > 0
+                        text: root.launchError
+                        color: Theme.textMuted
+                        font.family: Theme.fontFamily
+                        font.weight: Theme.bodyWeight
+                        font.pixelSize: Theme.fontSize(9)
                     }
                 }
             }
@@ -177,25 +527,29 @@ PanelWindow {
                 spacing: Theme.spaceXs
 
                 Repeater {
-                    model: root.filteredApplications
+                    model: root.results
 
                     LauncherResult {
                         required property int index
                         required property var modelData
-                        symbol: modelData.symbol
-                        title: modelData.title
-                        detail: modelData.detail
+                        icon: modelData && modelData.icon ? String(modelData.icon) : ""
+                        title: modelData && modelData.title ? String(modelData.title) : ""
+                        detail: modelData && modelData.detail ? String(modelData.detail) : ""
+                        hint: modelData && modelData.hint ? String(modelData.hint) : ""
                         selected: index === root.selectedIndex
+                        onHighlighted: root.selectedIndex = index
+                        onActivated: root.activate(modelData)
                     }
                 }
 
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    visible: root.filteredApplications.length === 0
+                    visible: root.results.length === 0
                     text: "Nothing here yet — try another thought"
                     color: Theme.textMuted
                     font.family: Theme.fontFamily
-                    font.pixelSize: 12
+                    font.weight: Theme.bodyWeight
+                    font.pixelSize: Theme.fontSize(12)
                     topPadding: Theme.spaceXl
                 }
             }
@@ -206,11 +560,21 @@ PanelWindow {
             anchors.rightMargin: Theme.spaceXl
             anchors.bottom: parent.bottom
             anchors.bottomMargin: Theme.spaceMd
-            text: "↑↓ move   esc close"
+            text: root.launchBusy ? "opening…"
+                : root.launchError.length > 0 ? "↵ retry   ↑↓ choose another   esc close"
+                : "↑↓ move   tab category   ↵ open   esc close"
             color: Theme.textMuted
             opacity: 0.66
             font.family: Theme.monoFamily
-            font.pixelSize: 9
+            font.weight: Theme.bodyWeight
+            font.pixelSize: Theme.fontSize(9)
         }
+    }
+
+    Timer {
+        id: calculatorDebounce
+        interval: 90
+        repeat: false
+        onTriggered: root.controller.calculate(root.query)
     }
 }

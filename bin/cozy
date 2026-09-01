@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+SCRIPT_DIR="$(unset CDPATH; cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd)"
+PROJECT_ROOT="$(unset CDPATH; cd -- "${SCRIPT_DIR}/.." && pwd)"
+
+usage() {
+    cat <<'EOF'
+Usage: cozy <command> [options]
+
+Commands:
+  status      Show the health and current state of the desktop
+  shell       Start, stop, restart, inspect, or read shell logs
+  setup       First-run setup and monitor/idle configuration
+  theme       List, apply, or inspect themes
+  mode        Toggle normal, focus, and gaming modes
+  idle        Configure or inspect idle/power behavior
+  wallpaper   Manage wallpaper rotation and selection
+  capture     Capture screenshots, colors, and Japanese/English OCR text
+  terminal    Toggle or inspect the persistent drop-down terminal
+  timer       Control the focus and break timer
+  calendar    Read or configure local iCalendar agenda sources
+  notifications  Manage Quiet mode and notification history
+  notify      Deliver notifications through the shared safe boundary
+  ipc         Query Hyprland or call allowlisted shell actions
+  network     Inspect saved Wi-Fi networks and forget profiles
+  windows     Set per-application default workspaces
+  gpu         Inspect or configure NVIDIA graphics hardware
+  game-check  Validate gaming tools, session, kernel, and display readiness
+  game-auto   Inspect or control opt-in automatic Game mode
+  input       Inspect or configure keyboard, pointer, and touchpad preferences
+  dev         Set up or diagnose the Cozy developer workstation
+  settings    Open the Cozy Settings overlay
+  launcher    Inspect or clear application-launch history
+  clipboard   Manage clipboard history privacy and exclusions
+  inbox       Capture, list, export, or clear quick notes and links
+  battery     Inspect or reset battery-warning state
+  storage     Inspect, open, mount, or safely remove USB and SD storage
+  protect     Back up explicitly selected home data to encrypted Backblaze B2
+  bar         Inspect, replace, or reset the bar layout
+  log         Inspect or clear privacy-safe diagnostic events
+  version     Print the installed Cozy version
+  backup      Create or list state rollback points
+  rollback    Restore a state rollback point
+  update      Check for or apply a safe fast-forward update
+  support-bundle  Build a diagnostics archive without personal content
+  doctor      Diagnose dependencies, links, state, and live services
+  repair      Restore links and reapply generated/live desktop state
+EOF
+}
+
+show_status() {
+    local format="${1:-human}" mode shell_json theme_json timer_json calendar_json windows_json gpu_json game_auto_json bar_json clipboard_json inbox_json storage_json protect_json log_json idle_status idle_display setup_json terminal_status
+    mode="$("${SCRIPT_DIR}/cozy-mode" get 2>/dev/null || printf unknown)"
+    shell_json="$("${SCRIPT_DIR}/cozy-shell" status --json 2>/dev/null || printf '{"running":false,"pid":null}')"
+    theme_json="$("${SCRIPT_DIR}/cozy-theme" status 2>/dev/null || printf '{}')"
+    idle_status="$("${SCRIPT_DIR}/cozy-idle" status 2>/dev/null || printf unavailable)"
+    setup_json="$("${SCRIPT_DIR}/cozy-setup" status 2>/dev/null || printf '{}')"
+    terminal_status="$("${SCRIPT_DIR}/cozy-terminal" status 2>/dev/null || true)"
+    timer_json="$("${SCRIPT_DIR}/cozy-pomodoro" status 2>/dev/null || printf '{}')"
+    calendar_json="$("${SCRIPT_DIR}/cozy-calendar" status 2>/dev/null || printf '{}')"
+    windows_json="$("${SCRIPT_DIR}/cozy-window-rules" status 2>/dev/null || printf '{"rules":[]}')"
+    gpu_json="$("${SCRIPT_DIR}/cozy-gpu" status --json 2>/dev/null || printf '{}')"
+    game_auto_json="$("${SCRIPT_DIR}/cozy-game-auto" status 2>/dev/null || printf '{}')"
+    bar_json="$("${SCRIPT_DIR}/cozy-bar" status 2>/dev/null || printf '{}')"
+    clipboard_json="$("${SCRIPT_DIR}/cozy-clipboard" status 2>/dev/null || printf '{}')"
+    inbox_json="$("${SCRIPT_DIR}/cozy-inbox" status 2>/dev/null || printf '{"total":0}')"
+    storage_json="$("${SCRIPT_DIR}/cozy-storage" status 2>/dev/null || printf '{"available":false,"automount":false,"volumes":[]}')"
+    protect_json="$("${SCRIPT_DIR}/cozy-protect" status 2>/dev/null || printf '{"configured":false,"sourceCount":0,"availableSourceCount":0}')"
+    log_json="$("${SCRIPT_DIR}/cozy-log" status --json 2>/dev/null || printf '{"total":0,"by_severity":{},"by_component":{},"latest_at":null,"latest_event":null}')"
+    [[ -n "${terminal_status}" ]] || terminal_status="unavailable"
+
+    if [[ "${format}" == "--json" ]]; then
+        jq -n \
+            --arg mode "${mode}" \
+            --arg idle "${idle_status}" \
+            --arg terminal "${terminal_status}" \
+            --argjson shell "${shell_json}" \
+            --argjson theme "${theme_json}" \
+            --argjson timer "${timer_json}" \
+            --argjson calendar "${calendar_json}" \
+            --argjson windows "${windows_json}" \
+            --argjson gpu "${gpu_json}" \
+            --argjson game_auto "${game_auto_json}" \
+            --argjson bar "${bar_json}" \
+            --argjson clipboard "${clipboard_json}" \
+            --argjson inbox "${inbox_json}" \
+            --argjson storage "${storage_json}" \
+            --argjson protect "${protect_json}" \
+            --argjson events "${log_json}" \
+            --argjson setup "${setup_json}" \
+            '{mode: $mode, shell: $shell, terminal: $terminal, theme: $theme, timer: $timer, calendar: $calendar, windows: $windows, gpu: $gpu, game_auto: $game_auto, bar: $bar, clipboard: $clipboard, inbox: $inbox, storage: $storage, protect: $protect, events: $events, idle: $idle, setup: $setup}'
+        return
+    fi
+
+    idle_display="${idle_status//$'\n'/; }"
+    printf '%-12s %s\n' \
+        'Mode' "${mode}" \
+        'Shell' "$(jq -r 'if .running then "running (pid \(.pid))" else "stopped" end' <<<"${shell_json}")" \
+        'Terminal' "${terminal_status}" \
+        'Timer' "$(jq -r 'if .status == "running" or .status == "paused" then "\(.phase) \(.status) (\(.remaining_seconds)s)" else "\(.phase // "unknown") ready" end' <<<"${timer_json}")" \
+        'Calendar' "$(jq -r 'if .configured then "\(.sources | length) source(s)" else "unconfigured" end' <<<"${calendar_json}")" \
+        'Windows' "$(jq -r '"\(.rules | length) placement rule(s)"' <<<"${windows_json}")" \
+        'Graphics' "$(jq -r 'if .nvidia_detected then (if .driver_loaded then "NVIDIA driver loaded" else "NVIDIA needs setup" end) else "no NVIDIA setup needed" end' <<<"${gpu_json}")" \
+        'Game auto' "$(jq -r 'if .engaged then "active: " + (.matches | join(", ")) elif .enabled then "ready (\(.profileCount // 0) profiles)" else "disabled" end' <<<"${game_auto_json}")" \
+        'Bar' "$(jq -r '"\(.primary | length) primary / \(.secondary | length) secondary modules"' <<<"${bar_json}")" \
+        'Clipboard' "$(jq -r 'if .privacy.enabled then "privacy on (\(.privacy.excluded_apps | length) exclusions)" else "privacy off" end' <<<"${clipboard_json}")" \
+        'Inbox' "$(jq -r '"\(.total // 0) capture(s)"' <<<"${inbox_json}")" \
+        'Storage' "$(jq -r 'if .available or .mtpAvailable then "\((.volumes | length) + ((.phones // []) | length)) attached; automount " + (if .automount then "on" else "off" end) else "unavailable" end' <<<"${storage_json}")" \
+        'Backup' "$(jq -r 'if .configured then "\(.availableSourceCount // 0)/\(.sourceCount // 0) source(s) available" else "not configured" end' <<<"${protect_json}")" \
+        'Events' "$(jq -r '"\(.total // 0) retained; latest " + (.latest_event // "none")' <<<"${log_json}")" \
+        'Theme' "$(jq -r '(.style.name // "Cozy") + " · " + (.active.name // "unknown")' <<<"${theme_json}")" \
+        'Idle' "${idle_display}" \
+        'Setup' "$(jq -r 'if .completed then "complete" else "pending" end' <<<"${setup_json}")"
+}
+
+repair_desktop() {
+    local dry_run=false restart=true
+    while (($#)); do
+        case "$1" in
+            --dry-run) dry_run=true ;;
+            --no-restart) restart=false ;;
+            -h|--help)
+                printf 'Usage: cozy repair [--dry-run] [--no-restart]\n'
+                return 0
+                ;;
+            *) printf 'cozy repair: unknown option: %s\n' "$1" >&2; return 2 ;;
+        esac
+        shift
+    done
+
+    if [[ "${dry_run}" == true ]]; then
+        "${PROJECT_ROOT}/install/bootstrap.sh" --dry-run
+        printf '[dry-run] reapply theme, idle configuration, and desktop mode\n'
+        [[ "${restart}" != true ]] || printf '[dry-run] restart Cozy Shell\n'
+        return
+    fi
+
+    "${PROJECT_ROOT}/install/bootstrap.sh"
+    "${SCRIPT_DIR}/cozy-theme" apply >/dev/null
+    "${SCRIPT_DIR}/cozy-idle" generate >/dev/null
+    "${SCRIPT_DIR}/cozy-mode" apply >/dev/null
+    "${SCRIPT_DIR}/cozy-window-rules" apply >/dev/null
+    if [[ "${restart}" == true && -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+        "${SCRIPT_DIR}/cozy-shell" restart
+    fi
+    printf 'Cozy desktop state repaired.\n'
+}
+
+if (( $# == 0 )); then
+    usage
+    exit 0
+fi
+
+command=$1
+shift
+
+case "$command" in
+    status) show_status "${1:-human}" ;;
+    shell) exec "$SCRIPT_DIR/cozy-shell" "$@" ;;
+    setup) exec "$SCRIPT_DIR/cozy-setup" "$@" ;;
+    theme) exec "$SCRIPT_DIR/cozy-theme" "$@" ;;
+    mode)
+        if [[ "${1:-}" == "reconcile" ]]; then
+            exec "$SCRIPT_DIR/cozy-mode" apply
+        fi
+        exec "$SCRIPT_DIR/cozy-mode" "$@"
+        ;;
+    idle) exec "$SCRIPT_DIR/cozy-idle" "$@" ;;
+    wallpaper) exec "$SCRIPT_DIR/cozy-wallpaper" "$@" ;;
+    capture) exec "$SCRIPT_DIR/cozy-capture" "$@" ;;
+    terminal) exec "$SCRIPT_DIR/cozy-terminal" "$@" ;;
+    timer) exec "$SCRIPT_DIR/cozy-pomodoro" "$@" ;;
+    calendar) exec "$SCRIPT_DIR/cozy-calendar" "$@" ;;
+    notifications) exec "$SCRIPT_DIR/cozy-notifications" "$@" ;;
+    notify) exec "$SCRIPT_DIR/cozy-notify" "$@" ;;
+    ipc) exec "$SCRIPT_DIR/cozy-ipc" "$@" ;;
+    network) exec "$SCRIPT_DIR/cozy-network" "$@" ;;
+    windows) exec "$SCRIPT_DIR/cozy-window-rules" "$@" ;;
+    gpu) exec "$SCRIPT_DIR/cozy-gpu" "$@" ;;
+    game-check) exec "$SCRIPT_DIR/cozy-game-check" "$@" ;;
+    game-auto) exec "$SCRIPT_DIR/cozy-game-auto" "$@" ;;
+    input) exec "$SCRIPT_DIR/cozy-input" "$@" ;;
+    dev) exec "$SCRIPT_DIR/cozy-dev" "$@" ;;
+    settings)
+        if [[ -n "${1:-}" ]]; then
+            exec "$SCRIPT_DIR/cozy-ipc" shell settings open "$1"
+        fi
+        exec "$SCRIPT_DIR/cozy-ipc" shell settings toggle
+        ;;
+    launcher) exec "$SCRIPT_DIR/cozy-launcher" "$@" ;;
+    clipboard) exec "$SCRIPT_DIR/cozy-clipboard" "$@" ;;
+    inbox) exec "$SCRIPT_DIR/cozy-inbox" "$@" ;;
+    battery) exec "$SCRIPT_DIR/cozy-battery" "$@" ;;
+    storage) exec "$SCRIPT_DIR/cozy-storage" "$@" ;;
+    protect) exec "$SCRIPT_DIR/cozy-protect" "$@" ;;
+    bar) exec "$SCRIPT_DIR/cozy-bar" "$@" ;;
+    log) exec "$SCRIPT_DIR/cozy-log" "$@" ;;
+    version) exec "$SCRIPT_DIR/cozy-lifecycle" version "$@" ;;
+    backup)
+        if [[ "${1:-}" == list ]]; then shift; exec "$SCRIPT_DIR/cozy-lifecycle" list "$@"; fi
+        exec "$SCRIPT_DIR/cozy-lifecycle" backup "$@"
+        ;;
+    rollback) exec "$SCRIPT_DIR/cozy-lifecycle" rollback "$@" ;;
+    update) exec "$SCRIPT_DIR/cozy-lifecycle" update "$@" ;;
+    support-bundle) exec "$SCRIPT_DIR/cozy-lifecycle" support-bundle "$@" ;;
+    doctor) exec "$PROJECT_ROOT/install/doctor.sh" "$@" ;;
+    repair) repair_desktop "$@" ;;
+    help|-h|--help) usage ;;
+    *)
+        printf 'cozy: unknown command: %s\n\n' "$command" >&2
+        usage >&2
+        exit 2
+        ;;
+esac

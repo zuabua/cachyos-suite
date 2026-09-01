@@ -1,7 +1,7 @@
 import QtQuick
 import "../theme"
 
-Rectangle {
+StatusPill {
     id: root
 
     required property date date
@@ -9,19 +9,17 @@ Rectangle {
 
     implicitWidth: clockText.implicitWidth + Theme.spaceLg * 2
     implicitHeight: 28
-    radius: 14
-    color: hover.hovered ? Theme.surfaceHover : "transparent"
+    accessibleName: Qt.formatDateTime(root.date, "dddd HH:mm")
+    onActivated: root.toggled()
 
     Text {
         id: clockText
         anchors.centerIn: parent
         text: Qt.formatDateTime(root.date, "ddd  HH:mm")
-        color: Theme.text
+        color: Theme.monochromeBar ? root.barTextColor : Theme.text
         font.family: Theme.fontFamily
-        font.pixelSize: 13
-        font.weight: Font.DemiBold
+        font.pixelSize: Theme.barFontSize(13)
+        font.weight: Theme.strongWeight
     }
 
-    HoverHandler { id: hover }
-    TapHandler { onTapped: root.toggled() }
 }

@@ -1,0 +1,6 @@
+# Keep clipboard history useful without retaining an indefinite archive.
+max-items 200
+max-dedupe-search 100
+max-store-size 5MiB
+min-store-length 1
+preview-width 120

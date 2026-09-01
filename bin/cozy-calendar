@@ -1,0 +1,470 @@
+#!/usr/bin/env python3
+"""Read local RFC 5545 iCalendar files for the Cozy agenda."""
+
+from __future__ import annotations
+
+import argparse
+import calendar
+import json
+import os
+import re
+import sys
+from datetime import date, datetime, time, timedelta, timezone
+from pathlib import Path
+from typing import Any, Iterator
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+
+CONFIG_ROOT = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+DATA_ROOT = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+CONFIG_FILE = CONFIG_ROOT / "cozy/calendar.json"
+DEFAULT_PATHS = [DATA_ROOT / "cozy/calendars", DATA_ROOT / "calendars"]
+WEEKDAYS = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
+MAX_OCCURRENCES = 100000
+
+
+def local_timezone():
+    candidates = [os.environ.get("TZ", "")]
+    try:
+        localtime = Path("/etc/localtime").resolve()
+        marker = "/zoneinfo/"
+        if marker in str(localtime):
+            candidates.append(str(localtime).split(marker, 1)[1])
+    except OSError:
+        pass
+    try:
+        candidates.append(Path("/etc/timezone").read_text(encoding="utf-8").strip())
+    except OSError:
+        pass
+    for candidate in candidates:
+        if not candidate:
+            continue
+        try:
+            return ZoneInfo(candidate)
+        except ZoneInfoNotFoundError:
+            pass
+    return datetime.now().astimezone().tzinfo or timezone.utc
+
+
+LOCAL_TZ = local_timezone()
+
+
+class CalendarError(Exception):
+    pass
+
+
+def configured_paths() -> tuple[list[Path], bool]:
+    env_value = os.environ.get("COZY_CALENDAR_PATHS", "").strip()
+    if env_value:
+        return [Path(value).expanduser() for value in env_value.split(os.pathsep) if value], True
+
+    if CONFIG_FILE.is_file():
+        try:
+            value = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            paths = value.get("paths", [])
+            if not isinstance(paths, list):
+                raise ValueError("paths must be a list")
+            configured = [Path(str(item)).expanduser() for item in paths]
+            return configured, bool(configured)
+        except (OSError, ValueError, json.JSONDecodeError) as exception:
+            raise CalendarError(f"Could not read {CONFIG_FILE}: {exception}") from exception
+
+    existing_defaults = [path for path in DEFAULT_PATHS if path.exists()]
+    return existing_defaults, bool(existing_defaults)
+
+
+def source_files(paths: list[Path]) -> tuple[list[Path], list[str]]:
+    files: list[Path] = []
+    errors: list[str] = []
+    for path in paths:
+        if path.is_file() and path.suffix.lower() in {".ics", ".ical"}:
+            files.append(path)
+        elif path.is_dir():
+            files.extend(item for item in path.rglob("*") if item.is_file() and item.suffix.lower() in {".ics", ".ical"})
+        else:
+            errors.append(f"Calendar path not found: {path}")
+    return sorted(set(files)), errors
+
+
+def unfold_lines(text: str) -> list[str]:
+    unfolded: list[str] = []
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if line.startswith((" ", "\t")) and unfolded:
+            unfolded[-1] += line[1:]
+        else:
+            unfolded.append(line)
+    return unfolded
+
+
+def split_content_line(line: str) -> tuple[str, dict[str, str], str] | None:
+    if ":" not in line:
+        return None
+    head, value = line.split(":", 1)
+    parts = head.split(";")
+    name = parts[0].upper()
+    params: dict[str, str] = {}
+    for part in parts[1:]:
+        if "=" in part:
+            key, parameter = part.split("=", 1)
+            params[key.upper()] = parameter.strip('"')
+    return name, params, value
+
+
+def unescape_text(value: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        escaped = match.group(1)
+        return "\n" if escaped.lower() == "n" else escaped
+
+    return re.sub(r"\\([nN,;\\])", replace, value)
+
+
+def parse_file(path: Path) -> tuple[str, list[dict[str, list[tuple[dict[str, str], str]]]]]:
+    try:
+        lines = unfold_lines(path.read_text(encoding="utf-8-sig", errors="replace"))
+    except OSError as exception:
+        raise CalendarError(f"Could not read {path}: {exception}") from exception
+
+    calendar_name = path.stem
+    events: list[dict[str, list[tuple[dict[str, str], str]]]] = []
+    current: dict[str, list[tuple[dict[str, str], str]]] | None = None
+    for line in lines:
+        parsed = split_content_line(line)
+        if parsed is None:
+            continue
+        name, params, value = parsed
+        if name == "X-WR-CALNAME" and current is None:
+            calendar_name = unescape_text(value) or calendar_name
+        elif name == "BEGIN" and value.upper() == "VEVENT":
+            current = {}
+        elif name == "END" and value.upper() == "VEVENT" and current is not None:
+            events.append(current)
+            current = None
+        elif current is not None:
+            current.setdefault(name, []).append((params, value))
+    return calendar_name, events
+
+
+def first_property(event: dict[str, list[tuple[dict[str, str], str]]], name: str) -> tuple[dict[str, str], str] | None:
+    values = event.get(name, [])
+    return values[0] if values else None
+
+
+def parse_datetime(params: dict[str, str], value: str, fallback_tz=LOCAL_TZ) -> tuple[datetime, bool]:
+    value = value.strip()
+    is_date = params.get("VALUE", "").upper() == "DATE" or (len(value) == 8 and "T" not in value)
+    if is_date:
+        parsed_date = datetime.strptime(value[:8], "%Y%m%d").date()
+        return datetime.combine(parsed_date, time.min, tzinfo=LOCAL_TZ), True
+
+    utc = value.endswith("Z")
+    raw = value[:-1] if utc else value
+    parsed = None
+    for date_format in ("%Y%m%dT%H%M%S", "%Y%m%dT%H%M"):
+        try:
+            parsed = datetime.strptime(raw, date_format)
+            break
+        except ValueError:
+            pass
+    if parsed is None:
+        raise CalendarError(f"Unsupported date-time: {value}")
+
+    if utc:
+        return parsed.replace(tzinfo=timezone.utc), False
+    tzid = params.get("TZID", "")
+    if tzid:
+        try:
+            return parsed.replace(tzinfo=ZoneInfo(tzid)), False
+        except ZoneInfoNotFoundError as exception:
+            raise CalendarError(f"Unknown time zone: {tzid}") from exception
+    return parsed.replace(tzinfo=fallback_tz), False
+
+
+def parse_duration(value: str) -> timedelta:
+    match = re.fullmatch(r"(?P<sign>-)?P(?:(?P<weeks>\d+)W)?(?:(?P<days>\d+)D)?(?:T(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?(?:(?P<seconds>\d+)S)?)?", value)
+    if not match:
+        raise CalendarError(f"Unsupported duration: {value}")
+    duration = timedelta(**{key: int(match.group(key) or 0) for key in ("weeks", "days", "hours", "minutes", "seconds")})
+    return -duration if match.group("sign") else duration
+
+
+def parse_rule(value: str) -> dict[str, str]:
+    rule: dict[str, str] = {}
+    for part in value.split(";"):
+        if "=" in part:
+            key, item = part.split("=", 1)
+            rule[key.upper()] = item.upper()
+    return rule
+
+
+def month_candidate(start: datetime, year: int, month: int, day_number: int) -> datetime | None:
+    last_day = calendar.monthrange(year, month)[1]
+    actual_day = day_number if day_number > 0 else last_day + day_number + 1
+    if actual_day < 1 or actual_day > last_day:
+        return None
+    return start.replace(year=year, month=month, day=actual_day)
+
+
+def recurrence_starts(start: datetime, rule: dict[str, str], window_end: datetime) -> Iterator[datetime]:
+    frequency = rule.get("FREQ", "")
+    supported_parts = {
+        "DAILY": {"FREQ", "INTERVAL", "COUNT", "UNTIL"},
+        "WEEKLY": {"FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "WKST"},
+        "MONTHLY": {"FREQ", "INTERVAL", "COUNT", "UNTIL", "BYMONTHDAY"},
+        "YEARLY": {"FREQ", "INTERVAL", "COUNT", "UNTIL", "BYMONTH", "BYMONTHDAY"},
+    }
+    if frequency not in supported_parts:
+        raise CalendarError(f"Unsupported recurrence frequency: {frequency or 'missing'}")
+    unsupported = sorted(set(rule) - supported_parts[frequency])
+    if unsupported:
+        raise CalendarError(f"Unsupported {frequency.lower()} recurrence parts: {', '.join(unsupported)}")
+    if frequency == "WEEKLY" and rule.get("WKST", "MO") != "MO":
+        raise CalendarError("Weekly recurrence currently requires WKST=MO")
+    interval = max(1, int(rule.get("INTERVAL", "1")))
+    count_limit = max(0, int(rule.get("COUNT", "0")))
+    until = None
+    if rule.get("UNTIL"):
+        until, _ = parse_datetime({}, rule["UNTIL"], start.tzinfo)
+    produced = 0
+
+    def allowed(candidate: datetime) -> bool:
+        nonlocal produced
+        if candidate < start or (until is not None and candidate > until):
+            return False
+        produced += 1
+        return not count_limit or produced <= count_limit
+
+    if frequency == "DAILY":
+        candidate = start
+        while candidate < window_end and produced < MAX_OCCURRENCES:
+            if allowed(candidate):
+                yield candidate
+            if count_limit and produced >= count_limit:
+                break
+            candidate += timedelta(days=interval)
+    elif frequency == "WEEKLY":
+        byday = [item for item in rule.get("BYDAY", "").split(",") if item]
+        if any(item not in WEEKDAYS for item in byday):
+            raise CalendarError("Ordinal or malformed weekly BYDAY is not supported")
+        weekdays = sorted(WEEKDAYS[item] for item in byday)
+        if not weekdays:
+            weekdays = [start.weekday()]
+        week = (start - timedelta(days=start.weekday())).replace(hour=start.hour, minute=start.minute, second=start.second)
+        while week < window_end and produced < MAX_OCCURRENCES:
+            for weekday in weekdays:
+                candidate = week + timedelta(days=weekday)
+                if candidate >= window_end:
+                    break
+                if allowed(candidate):
+                    yield candidate
+                if count_limit and produced >= count_limit:
+                    return
+            week += timedelta(weeks=interval)
+    elif frequency == "MONTHLY":
+        month_days = [int(item) for item in rule.get("BYMONTHDAY", str(start.day)).split(",") if re.fullmatch(r"-?\d+", item)]
+        index = 0
+        while produced < MAX_OCCURRENCES:
+            absolute_month = start.month - 1 + index * interval
+            year = start.year + absolute_month // 12
+            month = absolute_month % 12 + 1
+            earliest = datetime(year, month, 1, tzinfo=start.tzinfo)
+            if earliest >= window_end:
+                break
+            candidates = sorted(filter(None, (month_candidate(start, year, month, month_day) for month_day in month_days)))
+            for candidate in candidates:
+                if allowed(candidate):
+                    yield candidate
+                if count_limit and produced >= count_limit:
+                    return
+            index += 1
+    elif frequency == "YEARLY":
+        months = [int(item) for item in rule.get("BYMONTH", str(start.month)).split(",") if item.isdigit()]
+        month_days = [int(item) for item in rule.get("BYMONTHDAY", str(start.day)).split(",") if re.fullmatch(r"-?\d+", item)]
+        year = start.year
+        while produced < MAX_OCCURRENCES:
+            if datetime(year, 1, 1, tzinfo=start.tzinfo) >= window_end:
+                break
+            for month in sorted(months):
+                if month < 1 or month > 12:
+                    continue
+                candidates = sorted(filter(None, (month_candidate(start, year, month, month_day) for month_day in month_days)))
+                for candidate in candidates:
+                    if allowed(candidate):
+                        yield candidate
+                    if count_limit and produced >= count_limit:
+                        return
+            year += interval
+
+
+def event_occurrences(raw: dict[str, list[tuple[dict[str, str], str]]], calendar_name: str, source: Path, day: date) -> tuple[list[dict[str, Any]], list[str]]:
+    errors: list[str] = []
+    if (first_property(raw, "STATUS") or ({}, ""))[1].upper() == "CANCELLED":
+        return [], errors
+    start_property = first_property(raw, "DTSTART")
+    if start_property is None:
+        return [], [f"{source.name}: event without DTSTART was skipped"]
+
+    try:
+        start, all_day = parse_datetime(*start_property)
+        end_property = first_property(raw, "DTEND")
+        duration_property = first_property(raw, "DURATION")
+        if end_property:
+            end, _ = parse_datetime(*end_property, fallback_tz=start.tzinfo)
+            duration = end - start
+        elif duration_property:
+            duration = parse_duration(duration_property[1])
+        else:
+            duration = timedelta(days=1) if all_day else timedelta(0)
+    except (ValueError, CalendarError) as exception:
+        return [], [f"{source.name}: {exception}"]
+
+    day_start = datetime.combine(day, time.min, tzinfo=LOCAL_TZ)
+    day_end = day_start + timedelta(days=1)
+    search_end = day_end.astimezone(start.tzinfo)
+    starts: list[datetime] = []
+    rule_property = first_property(raw, "RRULE")
+    try:
+        if rule_property:
+            starts.extend(recurrence_starts(start, parse_rule(rule_property[1]), search_end))
+        else:
+            starts.append(start)
+        for params, values in raw.get("RDATE", []):
+            for value in values.split(","):
+                starts.append(parse_datetime(params, value, start.tzinfo)[0])
+        excluded = {
+            parsed.astimezone(timezone.utc).replace(microsecond=0)
+            for params, values in raw.get("EXDATE", [])
+            for value in values.split(",")
+            for parsed, _ in [parse_datetime(params, value, start.tzinfo)]
+        }
+    except (ValueError, CalendarError) as exception:
+        return [], [f"{source.name}: {exception}"]
+
+    summary = unescape_text((first_property(raw, "SUMMARY") or ({}, "Untitled event"))[1])
+    location = unescape_text((first_property(raw, "LOCATION") or ({}, ""))[1])
+    description = unescape_text((first_property(raw, "DESCRIPTION") or ({}, ""))[1])
+    uid = (first_property(raw, "UID") or ({}, f"{source}:{summary}:{start.isoformat()}"))[1]
+    recurrence_id = ""
+    recurrence_property = first_property(raw, "RECURRENCE-ID")
+    if recurrence_property:
+        try:
+            recurrence_value, _ = parse_datetime(*recurrence_property, fallback_tz=start.tzinfo)
+            recurrence_id = f"{uid}:{recurrence_value.astimezone(timezone.utc).replace(microsecond=0).isoformat()}"
+        except CalendarError as exception:
+            errors.append(f"{source.name}: {exception}")
+    occurrences: list[dict[str, Any]] = []
+    seen: set[datetime] = set()
+    for occurrence_start in sorted(starts):
+        occurrence_key = occurrence_start.astimezone(timezone.utc).replace(microsecond=0)
+        if occurrence_key in excluded or occurrence_key in seen:
+            continue
+        seen.add(occurrence_key)
+        occurrence_end = occurrence_start + duration
+        local_start = occurrence_start.astimezone(LOCAL_TZ)
+        local_end = occurrence_end.astimezone(LOCAL_TZ)
+        overlaps = local_start < day_end and (local_end > day_start or (duration == timedelta(0) and local_start >= day_start))
+        if not overlaps:
+            continue
+        if all_day:
+            time_label = "All day"
+        elif local_end.date() == local_start.date() and duration > timedelta(0):
+            time_label = f"{local_start:%H:%M}–{local_end:%H:%M}"
+        else:
+            time_label = f"{local_start:%H:%M}"
+        occurrences.append({
+            "id": f"{uid}:{occurrence_key.isoformat()}",
+            "uid": uid,
+            "title": summary,
+            "start": local_start.isoformat(),
+            "end": local_end.isoformat(),
+            "time": time_label,
+            "allDay": all_day,
+            "location": location,
+            "description": description,
+            "calendar": calendar_name,
+            "source": str(source),
+            "recurrenceId": recurrence_id,
+        })
+    return occurrences, errors
+
+
+def agenda(day: date) -> dict[str, Any]:
+    try:
+        paths, configured = configured_paths()
+    except CalendarError as exception:
+        return {"configured": True, "date": day.isoformat(), "events": [], "sources": [], "errors": [str(exception)]}
+    files, errors = source_files(paths)
+    events: list[dict[str, Any]] = []
+    for source in files:
+        try:
+            calendar_name, raw_events = parse_file(source)
+            override_ids: set[str] = set()
+            for raw_event in raw_events:
+                recurrence_property = first_property(raw_event, "RECURRENCE-ID")
+                uid_property = first_property(raw_event, "UID")
+                if recurrence_property and uid_property:
+                    try:
+                        recurrence_value, _ = parse_datetime(*recurrence_property)
+                        recurrence_key = recurrence_value.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+                        override_ids.add(f"{uid_property[1]}:{recurrence_key}")
+                    except CalendarError as exception:
+                        errors.append(f"{source.name}: {exception}")
+            source_events: list[dict[str, Any]] = []
+            for raw_event in raw_events:
+                occurrences, event_errors = event_occurrences(raw_event, calendar_name, source, day)
+                source_events.extend(occurrences)
+                errors.extend(event_errors)
+            events.extend(event for event in source_events if event.get("recurrenceId") or event["id"] not in override_ids)
+        except CalendarError as exception:
+            errors.append(str(exception))
+    events.sort(key=lambda item: (not item["allDay"], item["start"], item["title"].lower()))
+    deduplicated = list({event["id"]: event for event in events}.values())
+    return {
+        "configured": configured,
+        "date": day.isoformat(),
+        "events": deduplicated,
+        "sources": [str(path) for path in files],
+        "errors": errors,
+    }
+
+
+def save_paths(values: list[str]) -> None:
+    CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temporary = CONFIG_FILE.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"version": 1, "paths": values}, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(CONFIG_FILE)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="cozy-calendar", description="Read local iCalendar agenda data.")
+    subparsers = parser.add_subparsers(dest="command")
+    events_parser = subparsers.add_parser("events", help="list events for a local date")
+    events_parser.add_argument("date", help="date in YYYY-MM-DD format")
+    subparsers.add_parser("status", help="show provider status")
+    configure_parser = subparsers.add_parser("configure", help="set local .ics files or directories")
+    configure_parser.add_argument("paths", nargs="+", help="calendar files or directories")
+    subparsers.add_parser("clear", help="clear configured paths")
+    args = parser.parse_args()
+
+    if args.command in {None, "status"}:
+        result = agenda(date.today())
+    elif args.command == "events":
+        try:
+            selected_day = date.fromisoformat(args.date)
+        except ValueError:
+            parser.error("date must use YYYY-MM-DD")
+        result = agenda(selected_day)
+    elif args.command == "configure":
+        save_paths([str(Path(item).expanduser().resolve()) for item in args.paths])
+        result = agenda(date.today())
+    elif args.command == "clear":
+        save_paths([])
+        result = agenda(date.today())
+    else:
+        return 2
+    json.dump(result, sys.stdout, ensure_ascii=False, indent=2)
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

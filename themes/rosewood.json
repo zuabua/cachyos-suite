@@ -1,0 +1,21 @@
+{
+  "id": "rosewood",
+  "name": "Rosewood",
+  "description": "Dark cherry wood and dusty rose",
+  "palette": {
+    "background": "#191214",
+    "surface": "#2b2023",
+    "surfaceRaised": "#3b2c30",
+    "surfaceHover": "#4c393e",
+    "border": "#6c5057",
+    "text": "#f5e9e7",
+    "textMuted": "#c0a7a8",
+    "accent": "#cf8290",
+    "sage": "#9dbb82",
+    "danger": "#df706f",
+    "warning": "#dfad62",
+    "blue": "#78a5c7",
+    "purple": "#c58fbd",
+    "cyan": "#6eb7ae"
+  }
+}

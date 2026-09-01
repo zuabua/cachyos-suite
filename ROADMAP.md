@@ -3,125 +3,167 @@
 This roadmap is intentionally layered. A keybind or idea appearing in
 `KEYBINDS.md` does not imply that it belongs in the first release.
 
-Visual design currently comes before deep system integration. Every interface
-added during this phase must also be recorded in
+The daily-driver implementation baseline is largely in place. Checked items
+mean the feature exists and has passed focused checks; they do not imply that
+all hardware, clean-install, accessibility, or long-duration validation is
+complete. Those remaining checks and limitations are recorded in
 [`docs/FEATURE_STATUS.md`](docs/FEATURE_STATUS.md), where visual prototypes are
 kept distinct from functional and daily-driver-ready features.
 
+Opt-in automatic Game mode, the reusable Quickshell component library, shared
+command execution, secure JSON persistence, privacy-safe structured
+diagnostics, shared notification delivery, and bounded Hyprland/Quickshell
+communication are now implemented. Shared configuration access remains the
+next architecture target, but that deeper layer is intentionally paused while
+the desktop receives another user-facing polish pass. Physical
+validation for games, enterprise Wi-Fi, Bluetooth pairing/removal,
+Bluetooth/USB audio routing, and DDC/CI monitor brightness remains pending on
+owned or authorized hardware.
+
 ## Milestone 0 — Project foundation
 
-- [ ] Choose a project name.
-- [ ] Create the repository structure.
-- [ ] Define shared colors, typography, spacing, radii, opacity, blur, and motion
+- [x] Choose a project name.
+- [x] Create the repository structure.
+- [x] Define shared colors, typography, spacing, radii, opacity, blur, and motion
       tokens.
-- [ ] Add a machine-local configuration template for monitors and preferences.
-- [ ] Create an idempotent installer with backups, validation, and a dry-run
+- [x] Add a machine-local configuration template for monitors and preferences.
+- [x] Create an idempotent installer with backups, validation, and a dry-run
       mode.
-- [ ] Document supported and optional packages.
+- [x] Document supported and optional packages.
 
 ## Milestone 1 — Daily-driver core
 
 ### Hyprland
 
-- [ ] Configure Hyprland startup through UWSM.
-- [ ] Bind workspaces 1–5 to the primary monitor.
-- [ ] Bind workspaces 6–10 to the secondary monitor.
-- [ ] Implement the core focus, swap, resize, workspace, application, lock, and
+- [x] Configure Hyprland startup through UWSM.
+- [x] Bind workspaces 1–5 to the primary monitor.
+- [x] Bind workspaces 6–10 to the secondary monitor.
+- [x] Implement the core focus, swap, resize, workspace, application, lock, and
       screenshot bindings from `KEYBINDS.md`.
-- [ ] Add window rules, idle behavior, portals, authentication agent, and sane
+- [x] Add window rules, idle behavior, portals, authentication agent, and sane
       defaults for tearing, VRR, and XWayland.
-- [ ] Ensure fullscreen games can inhibit idle and locking correctly.
+- [x] Ensure fullscreen games and media can inhibit idle and locking correctly.
 - [ ] Keep games on the primary monitor without breaking the 1–5 / 6–10
       workspace model.
-- [ ] Keep monitor names, modes, positions, and scaling out of shared config.
+- [x] Keep monitor names, modes, positions, and scaling out of shared config.
 
 ### Quickshell shell
 
-- [ ] Build a floating translucent top bar for each monitor.
-- [ ] Show only workspaces 1–5 on the primary bar and 6–10 on the secondary bar.
-- [ ] Add clock, active application, media, audio, network, Bluetooth, battery,
+- [x] Build a floating translucent top bar for each monitor.
+- [x] Show only workspaces 1–5 on the primary bar and 6–10 on the secondary bar.
+- [x] Add clock, active application, media, audio, network, Bluetooth, battery,
       notifications, and session status.
-- [ ] Create anchored popovers that visually grow from their bar modules.
-- [ ] Add volume, microphone, media, Wi-Fi, Bluetooth, calendar, notification,
+- [x] Create anchored popovers that visually grow from their bar modules.
+- [x] Add volume, microphone, media, Wi-Fi, Bluetooth, calendar, notification,
       and session controls.
-- [ ] Support keyboard navigation, click-away dismissal, and predictable focus.
-- [ ] Add graceful empty, loading, disabled, and error states.
+- [x] Support keyboard navigation, click-away dismissal, and predictable focus.
+- [x] Add graceful empty, loading, disabled, and error states.
 
 ### Essential desktop features
 
-- [ ] Add an application launcher.
-- [ ] Add clipboard history and picker.
-- [ ] Add wallpaper browsing with independent per-monitor selection.
-- [ ] Add screenshot, annotation, and color-picking workflows.
-- [ ] Add brightness, volume, microphone, and media hardware-key bindings.
-- [ ] Add notifications and Do Not Disturb.
-- [ ] Create a matching Hyprlock screen.
-- [ ] Create or configure a matching login greeter.
+- [x] Add an application launcher.
+- [x] Add clipboard history and picker.
+- [x] Add wallpaper browsing with independent per-monitor selection.
+- [x] Add screenshot, annotation, and color-picking workflows.
+- [x] Add brightness, volume, microphone, and media hardware-key bindings.
+- [x] Add removable USB/SD discovery, automatic mounting, file-manager opening,
+      safe removal, and Quick Settings controls.
+- [x] Add notifications and Do Not Disturb.
+- [x] Create a matching Hyprlock screen.
+- [x] Create or configure a matching login greeter.
 
 ### Terminal environment
 
-- [ ] Configure Kitty.
-- [ ] Configure tmux with `Ctrl-a` and the bindings in `KEYBINDS.md`.
-- [ ] Configure Zsh with Atuin, fzf, and zoxide.
-- [ ] Configure Yazi.
-- [ ] Install and lightly theme LazyVim without fighting its defaults.
+- [x] Configure Kitty.
+- [x] Configure tmux with `Ctrl-a` and the bindings in `KEYBINDS.md`.
+- [x] Configure Zsh with Atuin, fzf, and zoxide.
+- [x] Configure Yazi.
+- [x] Build a Cozy-themed LazyVim workstation with completion, LSPs,
+      formatting, linting, testing, debugging, project navigation, and
+      reproducible developer-tool diagnostics.
 
 ## Milestone 2 — Polish and adaptability
 
-- [ ] Add Cozy and Focus modes.
-- [ ] Add wallpaper-derived palette generation with manual overrides.
+- [x] Add Cozy and Focus modes.
+- [x] Add independent interface styles plus wallpaper-derived palettes, manual
+      color schemes, and overrides.
+- [x] Give each interface style a complete typography profile and propagate it
+      through the shell, Kitty, GTK, Hyprlock, and future SDDM installs.
 - [ ] Test contrast and blur across bright and dark wallpapers.
-- [ ] Add multi-monitor hot-plug behavior and a usable single-monitor fallback.
-- [ ] Add first-run onboarding and monitor discovery.
-- [ ] Add update, health-check, and restore commands.
+- [x] Add multi-monitor hot-plug behavior and a usable single-monitor fallback.
+- [x] Add first-run onboarding and monitor discovery.
+- [x] Add health-check, repair, and shell recovery commands.
+- [x] Add update and version-aware restore commands.
 - [ ] Test installation in a clean VM and on the target two-monitor machine.
 
 ### Gaming
 
-- [ ] Add an explicit Game mode distinct from Cozy and Focus modes.
-- [ ] Reduce or disable expensive compositor effects while a game is active.
-- [ ] Suppress non-urgent notifications while preserving critical feedback.
+- [x] Add an explicit Game mode distinct from Cozy and Focus modes.
+- [x] Reduce or disable expensive compositor effects while a game is active.
+- [x] Suppress non-urgent notifications while preserving critical feedback.
 - [ ] Validate VRR, tearing, direct scanout, fullscreen, cursor capture, and
       XWayland behavior on the target GPU and monitors.
 - [ ] Handle games that change resolution or misbehave after focus loss.
 - [ ] Integrate `game-performance` or GameMode only when it provides a verified
       benefit on the target system.
-- [ ] Restore every changed setting when a game exits or crashes.
-- [ ] Document per-game exceptions without placing them in the core config.
+- [x] Restore every changed setting when a game exits or crashes.
+- [x] Add opt-in per-game automatic activation outside the core Hyprland
+      configuration, with prior-mode restoration and manual override.
+- [x] Document per-game exceptions without placing them in the core config.
 
 ## Milestone 3 — Personal tooling
 
 Candidates from `KEYBINDS.md`, to be designed and implemented individually:
 
-- [ ] Searchable keybind drawer.
-- [ ] Drop-down terminal.
-- [ ] Pomodoro integration.
-- [ ] Universal inbox capture.
+- [x] Searchable keybind drawer.
+- [x] Drop-down terminal.
+- [x] Pomodoro integration.
+- [x] Universal inbox capture.
+- [x] Complete the graphical encrypted Backblaze B2 backup experience; the
+      recovery-first Restic backend, complete lifecycle CLI guide, deliberate
+      snapshot cleanup, real B2 backup/restore validation, and the graphical
+      setup/connection/source/overview plus selective snapshot/restore browser
+      are complete. Session-aware hourly/daily/weekly catch-up scheduling,
+      aggregate path-free progress, single-operation locking, and privacy-safe
+      notifications and preview-bound retention cleanup are also complete.
 - [ ] HTB target and VPN tools.
-- [ ] OCR capture.
+- [x] OCR capture with Japanese and mixed Japanese/English recognition,
+      including consideration for vertical Japanese text.
 - [ ] Reverse-shell payload picker.
-- [ ] Game-mode shell controls and per-game profiles beyond the core gaming
+- [x] Game-mode shell controls and per-game profiles beyond the core gaming
       support in Milestone 2.
-- [ ] Configurable bar module layout.
+- [x] Configurable bar module layout.
 
-These are deferred until the shell is stable. They should reuse the shell's
-components and state services instead of becoming unrelated scripts and
-windows.
+The remaining candidates should be implemented only when their workflow is
+clear. They should reuse the shell's components and state services instead of
+becoming unrelated scripts and windows.
 
 ## Milestone 4 — Desktop suite
 
 Evolve the project from a configured desktop into a coherent package:
 
-- [ ] Define a single suite command with discoverable subcommands, consistent
+- [x] Define a single suite command with discoverable subcommands, consistent
       output, shell completion, and machine-readable JSON where useful.
-- [ ] Create shared libraries for configuration, state, notifications, logging,
-      process execution, and Hyprland/Quickshell communication.
-- [ ] Create a reusable Quickshell component library for drawers, popovers,
-      forms, lists, confirmations, and status pills.
+- [x] Centralize non-streaming Quickshell helper execution, JSON/text parsing,
+      busy state, stderr cleanup, and consistent fallback errors.
+- [x] Establish secure shared JSON persistence with atomic replacement,
+      private permissions, locking, normalization, and versioned migrations;
+      adopt it in low-risk helpers before sensitive stores.
+- [x] Add a bounded, fixed-schema diagnostic event log with private storage,
+      aggregate status, safe support-bundle inclusion, and low-risk adopters.
+- [x] Centralize local desktop-notification delivery, validation, timeouts,
+      fixed failure reasons, and explicit history/transient/private policy.
+- [x] Centralize allowlisted Hyprland JSON queries, reloads, and Quickshell IPC
+      calls with typed responses, timeouts, response limits, and private errors.
+- [ ] Create the remaining shared configuration library.
+- [x] Establish reusable Quickshell primitives for Settings pages, action
+      buttons, empty states, feedback text, and timed confirmations.
+- [x] Consolidate higher-order drawers, popovers, forms, lists, and status
+      pills on the shared primitives.
 - [ ] Define a stable interface for adding optional tools and bar modules.
-- [ ] Add a settings application for supported preferences while preserving
+- [x] Add a settings application for supported preferences while preserving
       editable configuration files.
-- [ ] Add diagnostics, dependency checks, logs, repair commands, and a support
+- [x] Add diagnostics, dependency checks, logs, repair commands, and a support
       bundle that excludes private data by default.
 - [ ] Package releases with versioned migrations and rollback guidance.
 - [ ] Support selectable installation profiles such as core, workstation,
@@ -133,9 +175,9 @@ Evolve the project from a configured desktop into a coherent package:
 Custom tooling should be promoted into this milestone only after it proves
 useful in everyday use. The suite should not become a grab bag of features.
 
-## First implementation slice
+## First implementation slice — complete
 
-The first working slice will include:
+The first working slice included:
 
 1. Repository and installer skeleton.
 2. Machine-local monitor configuration.
@@ -145,5 +187,5 @@ The first working slice will include:
 6. One highly polished anchored audio/media popover.
 7. A matching minimal lock screen.
 
-This slice establishes architecture and interaction quality before the shell
-grows wider.
+This slice established the architecture and interaction quality used by the
+current shell.
