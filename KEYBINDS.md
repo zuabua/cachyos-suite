@@ -110,8 +110,8 @@ Pure reference. No prose. For the "why" and walkthroughs, see [README.md](README
 | Bind | Action |
 |------|--------|
 | `Prefix` | `Ctrl-a` (not `Ctrl-b`) |
-| `Prefix \|` | Split pane vertically (keep cwd) |
-| `Prefix -` | Split pane horizontally (keep cwd) |
+| `Prefix v` | Split pane vertically (keep cwd) |
+| `Prefix s` | Split pane horizontally (keep cwd) |
 | `Prefix c` | New window (keep cwd) |
 | `Prefix h/j/k/l` | Select pane left / down / up / right |
 | `Prefix r` | Reload `~/.tmux.conf` |
