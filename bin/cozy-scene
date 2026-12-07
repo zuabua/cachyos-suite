@@ -1,0 +1,625 @@
+#!/usr/bin/env python3
+"""Save the open windows as a named scene and reopen them later.
+
+Opening a scene only starts missing windows and moves the ones it started. It
+never closes or rearranges a window that was already open.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import unicodedata
+from pathlib import Path
+from typing import Any
+
+from cozy_ipc import IpcError, hypr_dispatch, hypr_json
+from cozy_notify import NotificationRequest, deliver_best_effort
+from cozy_state import StateError, atomic_write_json, read_json
+
+
+HOME = Path.home()
+CONFIG_ROOT = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "cozy"
+SCENE_ROOT = CONFIG_ROOT / "scenes"
+RUNTIME_ROOT = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+PROC = Path("/proc")
+VERSION = 1
+MAX_NAME = 48
+TERMINAL_CLASS = "kitty"
+WINDOW_TIMEOUT = 12.0
+POLL_SECONDS = 0.15
+# Executables that say nothing about which application they are running.
+GENERIC_EXECUTABLE = re.compile(r"^(python|electron|java|node|bash|sh$|zsh|wine|bwrap|perl|ruby)")
+
+
+class SceneError(RuntimeError):
+    pass
+
+
+# ---------------------------------------------------------------- scene files
+
+def clean_name(value: str) -> str:
+    name = " ".join(value.split())
+    if not name or len(name) > MAX_NAME or any(not char.isprintable() for char in name):
+        raise SceneError(f"A scene name needs 1–{MAX_NAME} printable characters.")
+    scene_slug(name)
+    return name
+
+
+def scene_slug(name: str) -> str:
+    folded = unicodedata.normalize("NFC", name).casefold()
+    slug = re.sub(r"[\W_]+", "-", folded).strip("-")
+    if not slug:
+        raise SceneError("A scene name needs at least one letter or number.")
+    return slug
+
+
+def scene_path(name: str) -> Path:
+    return SCENE_ROOT / f"{scene_slug(name)}.json"
+
+
+def valid_window(value: object) -> bool:
+    if not isinstance(value, dict) or not isinstance(value.get("class"), str):
+        return False
+    slot = value.get("slot")
+    if value.get("screen") not in ("primary", "secondary"):
+        return False
+    if not isinstance(slot, int) or isinstance(slot, bool) or not 1 <= slot <= 10:
+        return False
+    for key in ("app", "cwd", "tmux"):
+        if key in value and not isinstance(value[key], str):
+            return False
+    command = value.get("command")
+    if command is not None and not (
+        isinstance(command, list) and command
+        and all(isinstance(part, str) and "\0" not in part for part in command)
+    ):
+        return False
+    floating = value.get("floating")
+    return floating is None or (
+        isinstance(floating, list) and len(floating) == 4
+        and all(isinstance(part, (int, float)) and not isinstance(part, bool)
+                for part in floating)
+    )
+
+
+def load_scene(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise SceneError(f"There is no scene called “{path.stem}”.")
+    try:
+        value = read_json(path, dict, expected_type=dict, strict=True)
+    except StateError as error:
+        raise SceneError(f"{path.name} is not valid JSON: {error.reason}") from error
+    if value.get("version") != VERSION or not isinstance(value.get("name"), str):
+        raise SceneError(f"{path.name} is not a version {VERSION} scene.")
+    windows = value.get("windows")
+    if not isinstance(windows, list) or not all(valid_window(item) for item in windows):
+        raise SceneError(f"{path.name} has an invalid window entry.")
+    return value
+
+
+def summary(scene: dict[str, Any]) -> str:
+    windows = scene["windows"]
+    places = {(item["screen"], item["slot"]) for item in windows}
+    return (f"{len(windows)} window{'' if len(windows) == 1 else 's'} · "
+            f"{len(places)} workspace{'' if len(places) == 1 else 's'}")
+
+
+def list_scenes() -> list[dict[str, object]]:
+    scenes: list[dict[str, object]] = []
+    for path in sorted(SCENE_ROOT.glob("*.json")):
+        try:
+            scene = load_scene(path)
+        except SceneError:
+            continue
+        scenes.append({
+            "id": path.stem,
+            "name": scene["name"],
+            "summary": summary(scene),
+            "keywords": " ".join(sorted({item["class"] for item in scene["windows"]})),
+        })
+    return scenes
+
+
+# ----------------------------------------------------------- portable places
+
+def primary_count() -> int:
+    raw = os.environ.get("COZY_PRIMARY_WORKSPACE_COUNT")
+    if raw is None:
+        try:
+            for line in (CONFIG_ROOT / "host.env").read_text(encoding="utf-8").splitlines():
+                key, separator, value = line.partition("=")
+                if separator and key.strip() == "COZY_PRIMARY_WORKSPACE_COUNT":
+                    raw = value
+        except OSError:
+            pass
+    try:
+        return max(1, min(10, int((raw or "5").strip())))
+    except ValueError:
+        return 5
+
+
+def place_of(workspace: int, count: int) -> tuple[str, int]:
+    return ("primary", workspace) if workspace <= count else ("secondary", workspace - count)
+
+
+def workspace_for(screen: str, slot: int, count: int) -> int:
+    if screen == "primary":
+        return min(slot, count)
+    return min(count + slot, 10)
+
+
+def portable_path(path: str) -> str:
+    try:
+        relative = Path(path).relative_to(HOME)
+    except ValueError:
+        return path
+    return "~" if str(relative) == "." else f"~/{relative}"
+
+
+# ------------------------------------------------------- process inspection
+
+def process_tree() -> tuple[dict[int, int], set[int]]:
+    """Return each process's parent, and which processes lead a terminal session."""
+    parents: dict[int, int] = {}
+    shells: set[int] = set()
+    for entry in PROC.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            # The command field may itself contain spaces and parentheses.
+            fields = (entry / "stat").read_text(errors="replace").rpartition(")")[2].split()
+            pid = int(entry.name)
+            parents[pid] = int(fields[1])
+            if int(fields[3]) == pid and int(fields[4]) != 0:
+                shells.add(pid)
+        except (OSError, ValueError, IndexError):
+            continue
+    return parents, shells
+
+
+def process_link(pid: int, name: str) -> str:
+    try:
+        return os.readlink(PROC / str(pid) / name).removesuffix(" (deleted)")
+    except OSError:
+        return ""
+
+
+def tmux_clients() -> list[tuple[int, str, str]]:
+    executable = shutil.which("tmux")
+    if executable is None:
+        return []
+    try:
+        result = subprocess.run(
+            [executable, "list-clients", "-F",
+             "#{client_pid}\t#{session_name}\t#{pane_current_path}"],
+            capture_output=True, text=True, timeout=3, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    clients = []
+    for line in result.stdout.splitlines():
+        pid, _, rest = line.partition("\t")
+        session, _, path = rest.partition("\t")
+        if pid.isdigit() and session and path:
+            clients.append((int(pid), session, path))
+    return clients
+
+
+def is_terminal(window: dict[str, Any]) -> bool:
+    return (window["class"] == TERMINAL_CLASS
+            or os.path.basename(process_link(int(window.get("pid", 0)), "exe")) == "kitty")
+
+
+class Terminals:
+    """Find the folder, and any tmux session, behind each terminal window."""
+
+    def __init__(self) -> None:
+        self.parents, self.shells = process_tree()
+        self.tmux = tmux_clients()
+        self.used: set[int] = set()
+
+    def inspect(self, pid: int) -> dict[str, str]:
+        for client, session, path in self.tmux:
+            ancestor = client
+            while ancestor > 1 and ancestor != pid:
+                ancestor = self.parents.get(ancestor, 0)
+            if ancestor == pid and client not in self.used:
+                self.used.add(client)
+                return {"cwd": portable_path(path), "tmux": session}
+        # Kitty also runs helpers, so only look at children that own a terminal.
+        # One Kitty process can own several windows: hand out each child once.
+        for child in sorted(key for key in self.shells if self.parents.get(key) == pid):
+            if child in self.used:
+                continue
+            cwd = process_link(child, "cwd")
+            if cwd:
+                self.used.add(child)
+                return {"cwd": portable_path(cwd)}
+        return {"cwd": "~"}
+
+
+# ------------------------------------------------------ application lookup
+
+def desktop_entries() -> list[dict[str, str]]:
+    data_home = os.environ.get("XDG_DATA_HOME", str(HOME / ".local/share"))
+    data_dirs = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    entries: dict[str, dict[str, str]] = {}
+    for root in [data_home, *filter(None, data_dirs.split(":"))]:
+        applications = Path(root) / "applications"
+        for path in sorted(applications.rglob("*.desktop")) if applications.is_dir() else []:
+            identifier = str(path.relative_to(applications)).replace("/", "-")[:-len(".desktop")]
+            if identifier in entries:
+                continue
+            values = {"id": identifier}
+            try:
+                lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+            active = False
+            for line in lines:
+                if line.startswith("["):
+                    active = line.strip() == "[Desktop Entry]"
+                elif active and "=" in line:
+                    key, _, value = line.partition("=")
+                    values.setdefault(key.strip(), value.strip())
+            entries[identifier] = values
+    return [item for item in entries.values()
+            if item.get("Hidden", "").lower() != "true" and item.get("Exec")]
+
+
+def find_application(window_class: str, executable: str, entries: list[dict[str, str]]) -> str:
+    wanted = window_class.casefold()
+    best: tuple[int, bool, int, str] | None = None
+    for entry in entries:
+        identifier = entry["id"]
+        try:
+            words = shlex.split(entry["Exec"])
+        except ValueError:
+            words = entry["Exec"].split()
+        program = os.path.basename(words[0]) if words else ""
+        if identifier == window_class:
+            rank = 0
+        elif entry.get("StartupWMClass", "").casefold() == wanted:
+            rank = 1
+        elif identifier.casefold() == wanted:
+            rank = 2
+        elif identifier.rpartition(".")[2].casefold() == wanted:
+            rank = 3
+        elif executable and program == executable and not GENERIC_EXECUTABLE.match(executable):
+            rank = 4
+        else:
+            continue
+        candidate = (rank, entry.get("NoDisplay", "").lower() == "true",
+                     len(identifier), identifier)
+        if best is None or candidate < best:
+            best = candidate
+    return best[3] if best else ""
+
+
+# ------------------------------------------------------------------- hyprland
+
+def hypr_list(resource: str) -> list[dict[str, Any]]:
+    value = hypr_json(resource, expected_type=list)
+    assert isinstance(value, list)
+    return [item for item in value if isinstance(item, dict)]
+
+
+def windows_now() -> list[dict[str, Any]]:
+    return [item for item in hypr_list("clients")
+            if item.get("mapped", True) and item.get("class")]
+
+
+def workspace_id(window: dict[str, Any]) -> int:
+    workspace = window.get("workspace")
+    return int(workspace.get("id", 0)) if isinstance(workspace, dict) else 0
+
+
+def monitor_area(monitor: dict[str, Any]) -> tuple[float, float, float, float]:
+    scale = float(monitor.get("scale") or 1) or 1.0
+    width, height = monitor["width"] / scale, monitor["height"] / scale
+    if int(monitor.get("transform", 0)) % 2:
+        width, height = height, width
+    return monitor["x"], monitor["y"], width, height
+
+
+def lua_quote(value: str) -> str:
+    """Quote text as a Lua string, where JSON's \\u escapes would be invalid."""
+    output = []
+    for char in value:
+        if char in '"\\':
+            output.append("\\" + char)
+        elif ord(char) < 32 or ord(char) == 127:
+            output.append(f"\\{ord(char):03d}")
+        else:
+            output.append(char)
+    return '"' + "".join(output) + '"'
+
+
+def relative_geometry(window: dict[str, Any], monitors: list[dict[str, Any]]) -> list[float] | None:
+    for monitor in monitors:
+        if monitor.get("id") == window.get("monitor"):
+            x, y, width, height = monitor_area(monitor)
+            return [round((window["at"][0] - x) / width, 4),
+                    round((window["at"][1] - y) / height, 4),
+                    round(window["size"][0] / width, 4),
+                    round(window["size"][1] / height, 4)]
+    return None
+
+
+# ----------------------------------------------------------------------- save
+
+def capture(name: str) -> tuple[dict[str, Any], list[str]]:
+    count = primary_count()
+    monitors = hypr_list("monitors")
+    entries = desktop_entries()
+    terminals = Terminals()
+    saved: list[dict[str, Any]] = []
+    skipped: list[str] = []
+    windows = [item for item in windows_now() if 1 <= workspace_id(item) <= 10]
+    windows.sort(key=lambda item: (workspace_id(item), bool(item.get("floating")),
+                                   item["at"][0], item["at"][1]))
+    for window in windows:
+        window_class = str(window["class"])
+        screen, slot = place_of(workspace_id(window), count)
+        entry: dict[str, Any] = {"class": window_class, "screen": screen, "slot": slot}
+        pid = int(window.get("pid", 0))
+        if is_terminal(window):
+            entry.update(terminals.inspect(pid))
+        else:
+            executable = os.path.basename(process_link(pid, "exe"))
+            application = find_application(window_class, executable, entries)
+            if application:
+                entry["app"] = application
+            elif executable and shutil.which(executable) and not GENERIC_EXECUTABLE.match(executable):
+                entry["command"] = [executable]
+            else:
+                skipped.append(window_class)
+                continue
+        if window.get("floating"):
+            geometry = relative_geometry(window, monitors)
+            if geometry:
+                entry["floating"] = geometry
+        saved.append(entry)
+    scene: dict[str, Any] = {"version": VERSION, "name": name, "windows": saved}
+    for monitor in monitors:
+        active = int((monitor.get("activeWorkspace") or {}).get("id", 0))
+        if monitor.get("focused") and 1 <= active <= 10:
+            scene["focus"] = dict(zip(("screen", "slot"), place_of(active, count)))
+    return scene, skipped
+
+
+def save(name: str, replace: bool) -> str:
+    name = clean_name(name)
+    path = scene_path(name)
+    if path.exists() and not replace:
+        raise SceneError(f"A scene called “{name}” already exists. Use --replace to overwrite it.")
+    scene, skipped = capture(name)
+    if not scene["windows"]:
+        raise SceneError("There are no open windows that can be saved.")
+    if path.exists():
+        # Scenes can be edited by hand, so keep the version being replaced.
+        shutil.copy2(path, path.with_suffix(".json.bak"))
+    atomic_write_json(path, scene, pretty=True)
+    message = summary(scene)
+    if skipped:
+        message += ". Could not work out how to reopen: " + ", ".join(sorted(set(skipped)))
+    return message
+
+
+# ----------------------------------------------------------------------- open
+
+def launch_command(entry: dict[str, Any], problems: list[str]) -> list[str]:
+    if entry.get("command"):
+        return [os.path.expanduser(part) if part.startswith("~/") else part
+                for part in entry["command"]]
+    if entry.get("app"):
+        return ["gtk-launch", entry["app"]]
+    if "cwd" in entry:
+        folder = Path(os.path.expanduser(entry["cwd"]))
+        if not folder.is_dir():
+            problems.append(f"{entry['cwd']} does not exist here")
+            folder = HOME
+        command = ["kitty", "--class", entry["class"], "--directory", str(folder)]
+        if entry.get("tmux"):
+            command += ["tmux", "new-session", "-A", "-s", entry["tmux"], "-c", str(folder)]
+        return command
+    return []
+
+
+def already_open(entry: dict[str, Any], target: int, windows: list[dict[str, Any]],
+                 claimed: set[str], folders: dict[str, str]) -> str:
+    wanted = ""
+    if "cwd" in entry and not entry.get("command"):
+        wanted = entry["cwd"].rstrip("/") or "/"
+        if not Path(os.path.expanduser(wanted)).is_dir():
+            wanted = "~"  # launch_command falls back to home in the same way
+        # Prefer an exact folder over a terminal that moved into a subfolder.
+        windows = sorted(windows, key=lambda item: folders.get(str(item["address"])) != wanted)
+    for window in windows:
+        address = str(window["address"])
+        if (address in claimed or workspace_id(window) != target
+                or str(window["class"]).casefold() != entry["class"].casefold()):
+            continue
+        if wanted:
+            current = folders.get(address, "")
+            if current != wanted and (wanted == "~" or not current.startswith(wanted + "/")):
+                continue
+        return address
+    return ""
+
+
+def wait_for_window(window_class: str, known: set[str]) -> dict[str, Any] | None:
+    deadline = time.monotonic() + WINDOW_TIMEOUT
+    while time.monotonic() < deadline:
+        time.sleep(POLL_SECONDS)
+        for window in windows_now():
+            if (window["address"] not in known
+                    and str(window["class"]).casefold() == window_class.casefold()):
+                return window
+    return None
+
+
+def place_window(window: dict[str, Any], entry: dict[str, Any], target: int) -> None:
+    selector = "window = " + lua_quote(f"address:{window['address']}")
+    if workspace_id(window) != target:
+        hypr_dispatch(f'hl.dsp.window.move({{ workspace = "{target}", follow = false, {selector} }})')
+    if not entry.get("floating"):
+        return
+    hypr_dispatch(f'hl.dsp.window.float({{ action = "on", {selector} }})')
+    current = next((item for item in windows_now() if item["address"] == window["address"]), None)
+    monitor = next((item for item in hypr_list("monitors")
+                    if current and item.get("id") == current.get("monitor")), None)
+    if monitor is None:
+        return
+    x, y, width, height = monitor_area(monitor)
+    left, top, wide, tall = entry["floating"]
+    wide, tall = max(0.05, min(1.0, wide)), max(0.05, min(1.0, tall))
+    left, top = max(0.0, min(1.0 - wide, left)), max(0.0, min(1.0 - tall, top))
+    hypr_dispatch(f"hl.dsp.window.resize({{ x = {round(wide * width)}, "
+                  f"y = {round(tall * height)}, relative = false, {selector} }})")
+    hypr_dispatch(f"hl.dsp.window.move({{ x = {round(x + left * width)}, "
+                  f"y = {round(y + top * height)}, relative = false, {selector} }})")
+
+
+def open_scene(name: str) -> tuple[str, str, list[str]]:
+    scene = load_scene(scene_path(name))
+    with (RUNTIME_ROOT / "cozy-scene.lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise SceneError("Another scene is still opening.") from error
+        started, problems = restore(scene)
+    total = len(scene["windows"])
+    if problems:
+        message = f"Opened {started}, with {len(problems)} problem{'' if len(problems) == 1 else 's'}."
+    elif started:
+        message = f"Opened {started} of {total} windows; the rest were already open." \
+            if started < total else summary(scene)
+    else:
+        message = "Already open."
+    return scene["name"], message, problems
+
+
+def restore(scene: dict[str, Any]) -> tuple[int, list[str]]:
+    count = primary_count()
+    problems: list[str] = []
+    current = windows_now()
+    terminals = Terminals()
+    folders = {str(item["address"]): terminals.inspect(int(item.get("pid", 0)))["cwd"]
+               for item in current if is_terminal(item)}
+    applications = {item["id"] for item in desktop_entries()}
+    claimed: set[str] = set()
+    missing: list[tuple[dict[str, Any], int]] = []
+    for entry in scene["windows"]:
+        target = workspace_for(entry["screen"], entry["slot"], count)
+        address = already_open(entry, target, current, claimed, folders)
+        if address:
+            claimed.add(address)
+        else:
+            missing.append((entry, target))
+
+    focus = scene.get("focus")
+    if not valid_window({"class": "", **focus} if isinstance(focus, dict) else None):
+        focus = scene["windows"][0] if scene["windows"] else None
+    if focus:
+        # Go there first, so a later switch of workspace is never undone.
+        target = workspace_for(focus["screen"], focus["slot"], count)
+        hypr_dispatch(f'hl.dsp.focus({{ workspace = "{target}" }})')
+
+    started = 0
+    for entry, target in missing:
+        label = entry.get("app") or entry["class"]
+        command = launch_command(entry, problems)
+        missing_app = "app" in entry and not entry.get("command") and entry["app"] not in applications
+        if not command or missing_app or shutil.which(command[0]) is None:
+            problems.append(f"{label} is not installed")
+            continue
+        # One at a time: tiling depends on the order in which windows appear.
+        known = {str(item["address"]) for item in windows_now()}
+        hypr_dispatch(f"hl.dsp.exec_cmd({lua_quote(shlex.join(command))}, "
+                      f'{{ workspace = "{target} silent" }})')
+        window = wait_for_window(entry["class"], known)
+        if window is None:
+            problems.append(f"{label} did not open a new window")
+            continue
+        place_window(window, entry, target)
+        started += 1
+    return started, problems
+
+
+# ------------------------------------------------------------------------ cli
+
+def notify(title: str, body: str, *, failed: bool = False) -> None:
+    deliver_best_effort(NotificationRequest(
+        summary=title[:500], body=body[:4000], app_name="Cozy Scenes",
+        urgency="normal" if failed else "low",
+    ))
+
+
+def parser() -> argparse.ArgumentParser:
+    result = argparse.ArgumentParser(
+        prog="cozy-scene", description="Save the open windows and reopen them later")
+    commands = result.add_subparsers(dest="command", required=True)
+    commands.add_parser("list", help="print saved scenes as JSON")
+    for command, text in (("save", "save the open windows"), ("open", "open a scene"),
+                          ("delete", "delete a scene"), ("path", "print a scene's file")):
+        item = commands.add_parser(command, help=text)
+        item.add_argument("name")
+        if command == "save":
+            item.add_argument("--replace", action="store_true")
+        if command in ("save", "open"):
+            item.add_argument("--notify", action="store_true",
+                              help="also report the outcome as a notification")
+    return result
+
+
+def run(arguments: argparse.Namespace) -> int:
+    if arguments.command == "list":
+        print(json.dumps({"scenes": list_scenes()}, ensure_ascii=False))
+    elif arguments.command == "save":
+        message = save(arguments.name, arguments.replace)
+        print(message)
+        if arguments.notify:
+            notify(f"Saved scene “{clean_name(arguments.name)}”", message)
+    elif arguments.command == "open":
+        name, message, problems = open_scene(arguments.name)
+        print(message)
+        for problem in problems:
+            print(f"  {problem}", file=sys.stderr)
+        if arguments.notify and problems:
+            notify(f"Scene “{name}”", "\n".join([message, *problems]), failed=True)
+        return 1 if problems else 0
+    else:
+        path = scene_path(arguments.name)
+        if not path.is_file():
+            raise SceneError(f"There is no scene called “{arguments.name}”.")
+        if arguments.command == "delete":
+            path.unlink()
+        else:
+            print(path)
+    return 0
+
+
+def main() -> int:
+    arguments = parser().parse_args()
+    try:
+        return run(arguments)
+    except (SceneError, IpcError, StateError, OSError) as error:
+        print(f"cozy-scene: {error}", file=sys.stderr)
+        # A failed save is already shown inside the launcher.
+        if arguments.command == "open" and arguments.notify:
+            notify("Could not open the scene", str(error), failed=True)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

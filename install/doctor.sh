@@ -77,7 +77,7 @@ check_link "${XDG_DATA_HOME:-${HOME}/.local/share}/icons/Cozy" \
   "${XDG_CONFIG_HOME:-${HOME}/.config}/cozy/generated/icons/Cozy"
 
 printf '\n%s\n' 'Launchers'
-for launcher in cozy cozy-shell cozy-setup cozy-theme cozy-mode cozy-idle cozy-wallpaper cozy-terminal cozy-pomodoro cozy-calendar cozy-window-rules cozy-gpu cozy-game-check cozy-game-auto cozy-input cozy-dev cozy-launcher cozy-network cozy-clipboard cozy-inbox cozy-battery cozy-storage cozy-protect cozy-bar cozy-log cozy-notify cozy-ipc cozy-brightness cozy-display cozy-lifecycle; do
+for launcher in cozy cozy-shell cozy-setup cozy-theme cozy-mode cozy-idle cozy-wallpaper cozy-terminal cozy-pomodoro cozy-calendar cozy-window-rules cozy-scene cozy-gpu cozy-game-check cozy-game-auto cozy-input cozy-dev cozy-launcher cozy-network cozy-clipboard cozy-inbox cozy-battery cozy-storage cozy-protect cozy-bar cozy-log cozy-notify cozy-ipc cozy-brightness cozy-display cozy-lifecycle; do
   check_link "${HOME}/.local/bin/${launcher}" "${PROJECT_ROOT}/bin/${launcher}"
 done
 check_link "${HOME}/.local/bin/cozy_state.py" "${PROJECT_ROOT}/bin/cozy_state.py"

@@ -24,6 +24,7 @@ Commands:
   notify      Deliver notifications through the shared safe boundary
   ipc         Query Hyprland or call allowlisted shell actions
   network     Inspect saved Wi-Fi networks and forget profiles
+  scene       Save the open windows and reopen them as a named scene
   windows     Set per-application default workspaces
   gpu         Inspect or configure NVIDIA graphics hardware
   game-check  Validate gaming tools, session, kernel, and display readiness
@@ -177,6 +178,7 @@ case "$command" in
     ipc) exec "$SCRIPT_DIR/cozy-ipc" "$@" ;;
     network) exec "$SCRIPT_DIR/cozy-network" "$@" ;;
     windows) exec "$SCRIPT_DIR/cozy-window-rules" "$@" ;;
+    scene) exec "$SCRIPT_DIR/cozy-scene" "$@" ;;
     gpu) exec "$SCRIPT_DIR/cozy-gpu" "$@" ;;
     game-check) exec "$SCRIPT_DIR/cozy-game-check" "$@" ;;
     game-auto) exec "$SCRIPT_DIR/cozy-game-auto" "$@" ;;

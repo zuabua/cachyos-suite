@@ -144,6 +144,28 @@ def hypr_reload(
     record_event("desktop_ipc", "hypr_action_completed", outcome="success", code=0)
 
 
+def hypr_dispatch(
+    expression: str,
+    *,
+    runner: Runner = subprocess.run,
+    executable: str | None = None,
+) -> None:
+    """Run one Lua dispatcher expression; callers must quote any text inside it."""
+    if not expression.startswith("hl.dsp."):
+        raise ValueError("Hyprland dispatch must be a dispatcher expression")
+    resolved = _resolve("hyprctl", executable)
+    if resolved is None:
+        raise IpcError("Hyprland", "is unavailable", 127)
+    try:
+        _execute("Hyprland", [resolved, "dispatch", expression], runner=runner)
+    except IpcError as error:
+        record_event(
+            "desktop_ipc", "hypr_action_failed",
+            severity="warning", outcome="failure", code=error.code,
+        )
+        raise
+
+
 def validate_shell_call(target: str, method: str, arguments: list[str]) -> None:
     policy = SHELL_CALLS.get((target, method))
     if policy is None:

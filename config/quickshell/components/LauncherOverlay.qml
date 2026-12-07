@@ -18,7 +18,7 @@ PanelWindow {
     property string processError: ""
     property bool launchDismissed: false
     readonly property int resultLimit: 7
-    readonly property var modes: ["all", "apps", "settings", "files", "actions"]
+    readonly property var modes: ["all", "apps", "scenes", "settings", "files", "actions"]
     readonly property var settingsEntries: [
         { "page": "overview", "title": "Cozy Settings", "detail": "Desktop overview", "keywords": "home control panel" },
         { "page": "appearance", "title": "Appearance Settings", "detail": "Themes, wallpaper and atmosphere", "keywords": "color blur palette" },
@@ -226,6 +226,33 @@ PanelWindow {
                         "score": needle.length > 0 ? score + 3 : 8 + index * 0.2 });
             });
         }
+        if (root.activeMode === "scenes" || root.activeMode === "all" && needle.length > 0) {
+            root.controller.scenes.forEach(function(scene) {
+                const score = root.genericScore({ "title": scene.name,
+                    "detail": "Scene · " + scene.summary, "keywords": scene.keywords }, needle);
+                if (needle.length === 0 || score < 10000)
+                    values.push({ "kind": "scene", "title": scene.name, "detail": scene.summary,
+                        "icon": "view-grid-symbolic", "hint": "scene", "detached": true,
+                        "sceneId": scene.id, "score": score - 3 });
+            });
+            const saveName = root.sceneSaveName();
+            if (saveName.length > 0) {
+                const replace = root.controller.scenes.some(function(scene) {
+                    return scene.name.toLowerCase() === saveName.toLowerCase();
+                });
+                values.push({ "kind": "scene-save", "title": (replace ? "Replace scene “" : "Save scene “") + saveName + "”",
+                    "detail": replace ? "Overwrite it with the windows open now" : "Remember the windows open now",
+                    "icon": "document-save-symbolic", "hint": "save", "sceneName": saveName,
+                    "replace": replace, "score": -20 });
+            } else {
+                const score = root.genericScore({ "title": "Save scene…", "detail": "",
+                    "keywords": "layout windows workspace" }, needle);
+                if (needle.length === 0 || score < 10000)
+                    values.push({ "kind": "scene-prompt", "title": "Save scene…",
+                        "detail": "Remember the windows open now", "icon": "document-save-symbolic",
+                        "hint": "scene", "score": score + 2 });
+            }
+        }
         const calculation = root.controller.calculation;
         const expression = root.query.trim().replace(/^=/, "").trim();
         if ((root.activeMode === "all" || root.activeMode === "actions")
@@ -243,9 +270,20 @@ PanelWindow {
         return values.slice(0, root.resultLimit);
     }
 
+    function sceneSaveName() {
+        const match = root.query.match(/^\s*save scene\s+(.+)$/i);
+        return match ? match[1].trim().replace(/^-+/, "").slice(0, 48).trim() : "";
+    }
+
     function activate(result) {
         if (!result || root.launchBusy)
             return;
+        if (result.kind === "scene-prompt") {
+            root.query = "save scene ";
+            searchInput.forceActiveFocus();
+            searchInput.cursorPosition = searchInput.text.length;
+            return;
+        }
         let command = [root.controller.helperPath, "execute"];
         if (result.detached === true)
             command.push("--detach");
@@ -259,6 +297,15 @@ PanelWindow {
             command = command.concat(["copy", result.value]);
         } else if (result.kind === "action") {
             command = command.concat(["command", result.title, "--"]).concat(result.command);
+        } else if (result.kind === "scene") {
+            command = command.concat(["command", result.title, "--",
+                root.controller.sceneHelperPath, "open", "--notify", result.sceneId]);
+        } else if (result.kind === "scene-save") {
+            command = command.concat(["command", result.title, "--",
+                root.controller.sceneHelperPath, "save", "--notify"]);
+            if (result.replace)
+                command.push("--replace");
+            command.push(result.sceneName);
         } else {
             return;
         }

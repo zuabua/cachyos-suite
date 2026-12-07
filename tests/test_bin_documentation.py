@@ -15,7 +15,7 @@ class BinDocumentationTests(unittest.TestCase):
         files = sorted(
             path.name for path in (PROJECT_ROOT / "bin").iterdir() if path.is_file()
         )
-        self.assertEqual(len(files), 39)
+        self.assertEqual(len(files), 40)
         for name in files:
             with self.subTest(file=name):
                 self.assertIn(f"[`{name}`](../bin/{name})", document)

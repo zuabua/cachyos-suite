@@ -41,7 +41,7 @@ are implementation boundaries and may be less friendly for interactive use.
 | --- | --- |
 | Entry point and lifecycle | `cozy`, `cozy-shell`, `cozy-lifecycle`, `cozy-setup`, `cozy-nested` |
 | Appearance and compositor state | `cozy-theme`, `cozy-wallpaper`, `cozy-mode`, `cozy-bar`, `cozy-display`, `cozy-input`, `cozy-window-rules` |
-| Daily tools | `cozy-capture`, `cozy-terminal`, `cozy-pomodoro`, `cozy-calendar`, `cozy-clipboard`, `cozy-inbox`, `cozy-launcher` |
+| Daily tools | `cozy-capture`, `cozy-terminal`, `cozy-pomodoro`, `cozy-calendar`, `cozy-clipboard`, `cozy-inbox`, `cozy-launcher`, `cozy-scene` |
 | Hardware and services | `cozy-hardware`, `cozy-brightness`, `cozy-battery`, `cozy-network`, `cozy-storage`, `cozy-notifications`, `cozy-notify` |
 | Personal data protection | `cozy-protect` |
 | Gaming and diagnostics | `cozy-game-auto`, `cozy-game-check`, `cozy-gpu`, `cozy-idle`, `cozy-lock-status`, `cozy-ipc`, `cozy-log`, `cozy-dev` |
@@ -225,6 +225,25 @@ commands.
 - Normal caller: the `F12` binding and `cozy terminal`.
 - Commands: `toggle`, `show`, `hide`, `status`.
 - Talks to: Hyprland only.
+
+### [`cozy-scene`](../bin/cozy-scene) — saved window layouts
+
+Saves the windows on workspaces 1–10 under a name and reopens them later.
+Opening starts only what is missing and never closes or moves a window that was
+already open. Places are stored as a primary/secondary screen plus a workspace
+slot, and folders relative to home, so a scene also works on another machine.
+Terminals return to their folder and tmux session; running programs, browser
+tabs, and exact tiling splits are not captured. Hidden special workspaces are
+ignored.
+
+- Normal caller: the launcher (`Super+R`) and `cozy scene`.
+- Commands: `list`, `save NAME [--replace] [--notify]`, `open NAME [--notify]`,
+  `delete NAME`, `path NAME`.
+- State: `~/.config/cozy/scenes/NAME.json`; replacing one keeps a `.json.bak`.
+  Give a window a `"command"` list to choose exactly what it runs, for example
+  `["firefox", "--new-window", "https://example.com"]`. That command is executed
+  as you, so only open scene files you trust.
+- Talks to: Hyprland, `/proc`, tmux, and the notification boundary.
 
 ### [`cozy-pomodoro`](../bin/cozy-pomodoro) — focus timer
 

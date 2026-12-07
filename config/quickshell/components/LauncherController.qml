@@ -8,6 +8,7 @@ Item {
     property var applications: ({})
     property var pendingRecords: []
     property var recentFiles: []
+    property var scenes: []
     property var calculation: ({ "valid": false })
     property string calculationRequest: ""
     property string error: ""
@@ -18,12 +19,15 @@ Item {
             : Quickshell.env("HOME") + "/.local/bin";
     }
     readonly property string helperPath: helperRoot + "/cozy-launcher"
+    readonly property string sceneHelperPath: helperRoot + "/cozy-scene"
 
     function refresh() {
         if (!statusProcess.running)
             statusProcess.exec([root.helperPath, "status"]);
         if (!recentProcess.running)
             recentProcess.exec([root.helperPath, "recent"]);
+        if (!sceneProcess.running)
+            sceneProcess.exec([root.sceneHelperPath, "list"]);
     }
 
     function calculate(expression) {
@@ -89,6 +93,16 @@ Item {
             onStreamFinished: {
                 try { root.recentFiles = JSON.parse(text || "{}").files || []; }
                 catch (exception) { root.recentFiles = []; }
+            }
+        }
+    }
+
+    Process {
+        id: sceneProcess
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try { root.scenes = JSON.parse(text || "{}").scenes || []; }
+                catch (exception) { root.scenes = []; }
             }
         }
     }
