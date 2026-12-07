@@ -2,6 +2,22 @@
 
 set -Eeuo pipefail
 
+readonly SCRIPT_DIR="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
+readonly CACHE="${XDG_RUNTIME_DIR:-/tmp}/cozy"
+
+# Prints the player's state when something is playing or paused.
+player_state() {
+  command -v playerctl >/dev/null || return 1
+  local state
+  state="$(playerctl status 2>/dev/null)" || return 1
+  [[ "${state}" == Playing || "${state}" == Paused ]] && printf '%s\n' "${state}"
+}
+
+# hyprlock always needs a picture to show; cozy-theme keeps an invisible one.
+blank_picture() {
+  printf '%s\n' "${XDG_CONFIG_HOME:-${HOME}/.config}/cozy/generated/lock-cover.png"
+}
+
 case "${1:-}" in
   battery)
     shopt -s nullglob
@@ -21,11 +37,52 @@ case "${1:-}" in
   host)
     printf '%s\n' "$(hostname)"
     ;;
+  song)
+    player_state >/dev/null || exit 0
+    # Pango reads the label, so the title must not be able to add markup.
+    playerctl metadata --format '{{markup_escape(title)}}' 2>/dev/null || true
+    ;;
+  artist)
+    player_state >/dev/null || exit 0
+    playerctl metadata --format '{{markup_escape(artist)}}' 2>/dev/null || true
+    ;;
+  controls)
+    # The three glyphs are skip-previous, play or pause, and skip-next.
+    state="$(player_state)" || exit 0
+    case "${2:-}" in
+      previous) printf '\U000f04ae\n' ;;
+      next) printf '\U000f04ad\n' ;;
+      *) [[ "${state}" == Playing ]] && printf '\U000f03e4\n' || printf '\U000f040a\n' ;;
+    esac
+    ;;
+  cover)
+    url="$(player_state >/dev/null && playerctl metadata mpris:artUrl 2>/dev/null || true)"
+    mkdir -p -m 700 -- "${CACHE}"
+    if [[ "${url}" == file://* ]]; then
+      path="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.unquote(urllib.parse.urlparse(sys.argv[1]).path))' "${url}")"
+      [[ -r "${path}" ]] && { printf '%s\n' "${path}"; exit 0; }
+    elif [[ "${url}" == http://* || "${url}" == https://* ]]; then
+      path="${CACHE}/cover-$(printf '%s' "${url}" | sha1sum | cut -c1-16)"
+      if [[ -s "${path}" ]] || curl --silent --fail --max-time 4 --output "${path}" -- "${url}"; then
+        printf '%s\n' "${path}"
+        exit 0
+      fi
+      rm -f -- "${path}"
+    fi
+    blank_picture
+    ;;
+  next)
+    # The next timed event still ahead today, as "14:00 · Title".
+    "${SCRIPT_DIR}/cozy-calendar" events "$(date +%F)" 2>/dev/null \
+      | jq -r --arg now "$(date +%FT%T)" '
+          [.events[] | select(.allDay != true and (.start[0:19] > $now))][0]
+          | select(. != null) | "\(.time | split(" ")[0] | split("–")[0]) · \(.title | @html)"' 2>/dev/null || true
+    ;;
   -h|--help)
-    printf 'Usage: cozy-lock-status <battery|host>\n'
+    printf 'Usage: cozy-lock-status <battery|host|song|artist|controls [previous|next]|cover|next>\n'
     ;;
   *)
-    printf 'Usage: cozy-lock-status <battery|host>\n' >&2
+    printf 'Usage: cozy-lock-status <battery|host|song|artist|controls [previous|next]|cover|next>\n' >&2
     exit 2
     ;;
 esac

@@ -99,7 +99,7 @@ PanelWindow {
     screen: targetScreen
     anchors { top: true; bottom: true; left: true; right: true }
     exclusiveZone: 0
-    color: "#720d0b0c"
+    color: Theme.scrim
     visible: false
     WlrLayershell.namespace: "cozy-wallpapers-flat"
     WlrLayershell.layer: WlrLayer.Overlay
@@ -190,9 +190,10 @@ PanelWindow {
                         color: refreshHover.hovered ? Theme.surfaceHover : Theme.surface
                         Text {
                             anchors.centerIn: parent
-                            text: "↻"
+                            text: Theme.icon("refresh")
                             color: Theme.sage
                             font.pixelSize: Theme.fontSize(14)
+                            font.family: Theme.iconFamily
                         }
                         HoverHandler { id: refreshHover }
                         TapHandler { onTapped: root.controller.refreshCatalog() }
@@ -225,7 +226,7 @@ PanelWindow {
                             anchors.centerIn: parent
                             text: parent.modelData.name
                             color: parent.active ? Theme.accent : Theme.textMuted
-                            font.family: Theme.monoFamily
+                            font.family: Theme.fontFamily
                             font.weight: Theme.bodyWeight
                             font.pixelSize: Theme.fontSize(10)
                         }
@@ -332,8 +333,8 @@ PanelWindow {
                 width: parent.width
                 height: parent.height - 38 - 32 - 44 - footer.height - Theme.spaceMd * 4
                 model: root.filteredImages
-                cellWidth: Math.max(180, width / Math.max(1, Math.floor(width / 210)))
-                cellHeight: 144
+                cellWidth: width / Math.max(1, Math.floor(width / 280))
+                cellHeight: 188
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 currentIndex: root.selectedIndex
@@ -380,7 +381,7 @@ PanelWindow {
                     : "Choose a monitor, then select its wallpaper   ·   esc close"
                 tone: root.controller.error.length > 0 ? "error" : "neutral"
                 opacity: 0.72
-                font.family: Theme.monoFamily
+                font.family: Theme.fontFamily
                 font.weight: Theme.bodyWeight
             }
         }

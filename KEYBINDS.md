@@ -32,9 +32,7 @@ Pure reference. No prose. For the "why" and walkthroughs, see [README.md](README
 | `Super+1` … `Super+0` | Switch to workspace 1–10 (0 = workspace 10) |
 | `Super+Shift+1` … `Super+Shift+0` | Move active window to workspace 1–10 (no follow) |
 | `Super+B` | Toggle back to previous workspace |
-| `Super+Tab` | Focus next monitor (cycles on 3+ displays) |
-| `Super+Shift+Tab` | Move active window to next monitor |
-| `Super+Ctrl+Tab` | Pull active workspace onto current monitor |
+| `Super+Tab` | Show all workspaces: digits jump, typing finds a window, dragging moves one |
 
 ---
 

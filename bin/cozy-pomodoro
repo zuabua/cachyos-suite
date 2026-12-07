@@ -62,6 +62,21 @@ phase_duration() {
     "${STATE_FILE}"
 }
 
+# Finished focus sessions per day, kept for two months, for the morning greeting.
+record_focus() {
+  local seconds="$1" log today updated
+  log="$(dirname -- "${STATE_FILE}")/focus-log.json"
+  today="$(date +%F)"
+  [[ -s "${log}" ]] && jq -e '.days | type == "object"' "${log}" >/dev/null 2>&1 \
+    || printf '{"version":1,"days":{}}\n' >"${log}"
+  updated="$(jq --arg day "${today}" --arg oldest "$(date -d '60 days ago' +%F)" \
+    --argjson seconds "${seconds}" '
+      .days[$day].seconds = ((.days[$day].seconds // 0) + $seconds)
+      | .days[$day].sessions = ((.days[$day].sessions // 0) + 1)
+      | .days |= with_entries(select(.key >= $oldest))' "${log}")" || return 0
+  printf '%s\n' "${updated}" >"${log}.new" && mv -- "${log}.new" "${log}"
+}
+
 complete_if_due() {
   local should_notify="${1:-false}" now state status ends_at phase next_phase next_duration completed
   now="$(date +%s)"
@@ -73,6 +88,7 @@ complete_if_due() {
   if [[ "${phase}" == "work" ]]; then
     next_phase="break"
     completed="$(jq -r '.completed_work_sessions + 1' "${STATE_FILE}")"
+    record_focus "$(phase_duration work)"
   else
     next_phase="work"
     completed="$(jq -r '.completed_work_sessions' "${STATE_FILE}")"

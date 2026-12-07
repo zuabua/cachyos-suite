@@ -1,7 +1,8 @@
 import QtQuick
+import Quickshell.Widgets
 import "../theme"
 
-Rectangle {
+ClippingRectangle {
     id: root
 
     required property string imagePath
@@ -21,15 +22,14 @@ Rectangle {
     color: Theme.surface
     border.width: selected ? 2 : hover.hovered ? 1 : 0
     border.color: selected ? Theme.accent : Theme.border
-    clip: true
 
     Image {
         anchors.fill: parent
         source: root.fileUrl(root.imagePath)
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
-        sourceSize.width: 360
-        sourceSize.height: 220
+        sourceSize.width: 480
+        sourceSize.height: 300
     }
 
     Rectangle {

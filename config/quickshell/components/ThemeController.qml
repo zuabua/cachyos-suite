@@ -10,6 +10,7 @@ Item {
     property var activePalette: ({})
     property var automaticPalette: ({})
     property var overrides: ({})
+    property var options: ({})
     property var themes: []
     property bool loaded: false
     readonly property bool busy: actionCommand.running
@@ -43,6 +44,13 @@ Item {
 
     function clearOverrides() {
         root.runAction(["clear-overrides"]);
+    }
+
+    function setOption(name, enabled) {
+        const next = Object.assign({}, root.options);
+        next[name] = enabled;
+        root.options = next;
+        root.runAction(["option", name, enabled ? "on" : "off"]);
     }
 
     function hasOverride(role) {
@@ -84,6 +92,7 @@ Item {
             root.mode = status.state && status.state.mode || "manual";
             root.selectedTheme = status.state && status.state.selectedTheme || "cozy-evening";
             root.overrides = status.state && status.state.overrides || {};
+            root.options = status.state && status.state.options || {};
             root.automaticPalette = status.state && status.state.generated
                 && status.state.generated.palette || {};
             root.readActive(status.active);

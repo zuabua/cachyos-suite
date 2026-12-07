@@ -9,7 +9,7 @@ Rectangle {
     property bool busy: false
     signal forgetRequested()
 
-    width: 270
+    width: parent ? parent.width : 328
     height: 44
     radius: Theme.radiusMedium
     color: hover.hovered || confirming ? Theme.surfaceHover : "transparent"
@@ -30,7 +30,7 @@ Rectangle {
             anchors.centerIn: parent
             text: root.profile.active ? "●" : "⌁"
             color: root.profile.active ? Theme.accent : Theme.sage
-            font.family: Theme.monoFamily
+            font.family: Theme.fontFamily
             font.weight: Theme.bodyWeight
             font.pixelSize: Theme.fontSize(root.profile.active ? 7 : 10)
         }

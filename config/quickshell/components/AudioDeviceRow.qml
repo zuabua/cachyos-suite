@@ -54,7 +54,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         text: root.busy ? "…" : root.selected ? "default" : ""
         color: root.selected ? Theme.accent : Theme.textMuted
-        font.family: Theme.monoFamily
+        font.family: Theme.fontFamily
         font.weight: Theme.bodyWeight
         font.pixelSize: Theme.fontSize(8)
     }

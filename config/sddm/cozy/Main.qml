@@ -24,14 +24,9 @@ Rectangle {
     readonly property int radiusMedium: Number(config.RadiusMedium || 16)
     readonly property int radiusLarge: Number(config.RadiusLarge || 24)
     readonly property int borderWidth: Number(config.BorderWidth || 1)
-    readonly property bool angular: String(config.Angular || "false") === "true"
-    readonly property color cardColor: angular
-        ? Qt.rgba(surface.r, surface.g, surface.b, 1) : surface
-    readonly property color fieldColor: angular
-        ? Qt.rgba(surfaceRaised.r, surfaceRaised.g, surfaceRaised.b, 1) : surfaceRaised
     readonly property int sessionIndex: sessionModel.lastIndex
     property bool authenticating: false
-    property string statusText: "Enter your password to continue"
+    property string statusText: ""
     property color statusColor: mutedColor
     property string pendingPowerAction: ""
 
@@ -93,7 +88,7 @@ Rectangle {
         triggeredOnStart: true
         onTriggered: {
             clock.text = Qt.formatDateTime(new Date(), "HH:mm")
-            date.text = Qt.formatDateTime(new Date(), "dddd, dd MMMM")
+            date.text = Qt.formatDateTime(new Date(), "dddd d MMMM")
         }
     }
 
@@ -104,7 +99,7 @@ Rectangle {
             root.pendingPowerAction = ""
             if (!root.authenticating) {
                 root.statusColor = root.mutedColor
-                root.statusText = "Enter your password to continue"
+                root.statusText = ""
             }
         }
     }
@@ -113,240 +108,164 @@ Rectangle {
         password.text = ""
         pendingPowerAction = ""
         statusColor = mutedColor
-        statusText = "Enter your password to continue"
+        statusText = ""
     }
 
+    // Shown until the picture loads, and whenever there is none.
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: "#181417" }
-            GradientStop { position: 0.48; color: "#21191d" }
-            GradientStop { position: 1.0; color: "#13171a" }
+            GradientStop { position: 0.0; color: Qt.lighter(config.Background || "#171416", 1.5) }
+            GradientStop { position: 1.0; color: config.Background || "#171416" }
         }
     }
 
-    Rectangle {
-        width: Math.max(420, root.width * 0.42)
-        height: width
-        radius: width / 2
-        x: -width * 0.22
-        y: root.height * 0.42
-        color: "#214f362d"
-        rotation: -12
-        visible: !root.angular
-    }
-
-    Rectangle {
-        width: Math.max(360, root.width * 0.34)
-        height: width
-        radius: width / 2
-        x: root.width * 0.7
-        y: -height * 0.28
-        color: "#1943553d"
-        visible: !root.angular
-    }
-
-    Rectangle {
-        width: Math.max(260, root.width * 0.24)
-        height: width
-        radius: width / 2
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: root.height * 0.56
-        color: "#123f493c"
-        visible: !root.angular
-    }
-
-    // Still replaces the soft ambient circles with restrained architectural
-    // planes. They keep the screen warm without fighting its square geometry.
-    Rectangle {
-        visible: root.angular
-        width: Math.max(520, root.width * 0.38)
-        height: Math.max(240, root.height * 0.3)
-        x: -width * 0.24
-        y: root.height * 0.58
-        color: root.accentColor
-        opacity: 0.075
-        rotation: -8
-    }
-
-    Rectangle {
-        visible: root.angular
-        width: Math.max(440, root.width * 0.31)
-        height: Math.max(180, root.height * 0.23)
-        x: root.width * 0.78
-        y: -height * 0.2
-        color: root.sageColor
-        opacity: 0.06
-        rotation: -8
-    }
-
-    Rectangle {
-        visible: root.angular
-        width: 1
-        height: root.height * 0.54
-        anchors.left: parent.left
-        anchors.leftMargin: Math.max(36, root.width * 0.055)
-        anchors.verticalCenter: parent.verticalCenter
-        color: root.borderColor
-        opacity: 0.55
+    // The installer blurs and darkens the desktop wallpaper into this file, so
+    // the greeter needs no shader effects of its own.
+    Image {
+        anchors.fill: parent
+        source: "background.jpg"
+        fillMode: Image.PreserveAspectCrop
+        asynchronous: true
+        opacity: status === Image.Ready ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 500 } }
     }
 
     Column {
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.top: parent.top
-        anchors.topMargin: Math.max(44, root.height * 0.075)
-        spacing: 2
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: -125
+        spacing: 0
 
         Text {
             id: clock
             anchors.horizontalCenter: parent.horizontalCenter
             color: root.textColor
             font.family: root.fontFamily
-            font.pixelSize: Math.max(54, Math.min(76, root.height * 0.07))
-            font.weight: root.angular ? Font.DemiBold : Font.Light
-            font.letterSpacing: root.angular ? -1.5 : 0
+            font.pixelSize: 146
+            font.weight: Font.Bold
+            font.letterSpacing: -2
         }
 
         Text {
             id: date
             anchors.horizontalCenter: parent.horizontalCenter
-            color: root.mutedColor
+            color: root.textColor
+            opacity: 0.85
             font.family: root.fontFamily
-            font.pixelSize: 14
+            font.pixelSize: 22
         }
     }
 
-    Rectangle {
-        id: card
-        anchors.centerIn: parent
-        width: Math.min(root.angular ? 500 : 460, root.width - 48)
-        height: 300
-        radius: root.radiusLarge
-        color: root.cardColor
-        border.width: root.borderWidth
-        border.color: root.borderColor
+    Column {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.verticalCenter
+        anchors.topMargin: 24
+        spacing: 10
 
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            height: root.angular ? 3 : 2
-            radius: root.radiusSmall
-            color: root.accentColor
+        QQC2.TextField {
+            id: username
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 320
+            height: 36
+            text: userModel.lastUser
+            placeholderText: "Username"
+            horizontalAlignment: TextInput.AlignHCenter
+            color: activeFocus ? root.textColor : root.mutedColor
+            placeholderTextColor: root.mutedColor
+            selectionColor: root.accentColor
+            selectedTextColor: root.color
+            font.family: root.fontFamily
+            font.pixelSize: 15
+            background: Rectangle {
+                radius: root.radiusMedium
+                color: "transparent"
+                border.width: username.activeFocus ? 1 : 0
+                border.color: root.borderColor
+            }
+            KeyNavigation.tab: password
+            onAccepted: password.forceActiveFocus()
         }
 
-        ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: 28
-            spacing: 12
+        QQC2.TextField {
+            id: password
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 320
+            height: 54
+            placeholderText: "Password"
+            echoMode: TextInput.Password
+            passwordCharacter: "●"
+            horizontalAlignment: TextInput.AlignHCenter
+            color: root.textColor
+            placeholderTextColor: root.mutedColor
+            selectionColor: root.accentColor
+            selectedTextColor: root.color
+            font.family: root.fontFamily
+            font.pixelSize: 16
+            leftPadding: 54
+            rightPadding: 54
+            enabled: !root.authenticating
+            background: Rectangle {
+                radius: Math.max(root.radiusLarge, height / 2)
+                color: Qt.rgba(root.surface.r, root.surface.g, root.surface.b, 0.78)
+                border.width: root.borderWidth
+                border.color: password.activeFocus ? root.accentColor : root.borderColor
 
-            Text {
-                Layout.fillWidth: true
-                text: "Welcome back"
-                color: root.textColor
-                font.family: root.fontFamily
-                font.pixelSize: 24
-                font.weight: Font.DemiBold
-                horizontalAlignment: root.angular ? Text.AlignLeft : Text.AlignHCenter
-            }
-
-            Text {
-                Layout.fillWidth: true
-                text: sddm.hostName
-                color: root.mutedColor
-                font.family: root.monoFamily
-                font.pixelSize: 10
-                horizontalAlignment: root.angular ? Text.AlignLeft : Text.AlignHCenter
-            }
-
-            QQC2.TextField {
-                id: username
-                Layout.fillWidth: true
-                Layout.preferredHeight: 46
-                text: userModel.lastUser
-                placeholderText: "Username"
-                color: root.textColor
-                placeholderTextColor: root.mutedColor
-                selectionColor: root.accentColor
-                selectedTextColor: root.textColor
-                font.family: root.fontFamily
-                font.pixelSize: 14
-                leftPadding: 15
-                rightPadding: 15
-                background: Rectangle {
-                    radius: root.radiusMedium
-                    color: root.fieldColor
-                    border.width: username.activeFocus ? 2 : 1
-                    border.color: username.activeFocus ? root.accentColor : root.borderColor
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 200
+                    height: 2
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0; color: "transparent" }
+                        GradientStop { position: 0.5; color: root.accentColor }
+                        GradientStop { position: 1; color: "transparent" }
+                    }
                 }
-                KeyNavigation.tab: password
-                onAccepted: password.forceActiveFocus()
             }
-
-            QQC2.TextField {
-                id: password
-                Layout.fillWidth: true
-                Layout.preferredHeight: 46
-                placeholderText: "Password"
-                echoMode: TextInput.Password
-                passwordCharacter: "●"
-                color: root.textColor
-                placeholderTextColor: root.mutedColor
-                selectionColor: root.accentColor
-                selectedTextColor: root.textColor
-                font.family: root.fontFamily
-                font.pixelSize: 14
-                leftPadding: 15
-                rightPadding: 15
-                enabled: !root.authenticating
-                background: Rectangle {
-                    radius: root.radiusMedium
-                    color: root.fieldColor
-                    border.width: password.activeFocus ? 2 : 1
-                    border.color: password.activeFocus ? root.accentColor : root.borderColor
-                }
-                KeyNavigation.backtab: username
-                KeyNavigation.tab: loginButton
-                onAccepted: root.attemptLogin()
-            }
-
-            Text {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 18
-                text: root.statusText
-                color: root.statusColor
-                font.family: root.fontFamily
-                font.pixelSize: 11
-                horizontalAlignment: Text.AlignHCenter
-                elide: Text.ElideRight
-            }
+            KeyNavigation.backtab: username
+            KeyNavigation.tab: loginButton
+            onAccepted: root.attemptLogin()
 
             QQC2.Button {
                 id: loginButton
-                Layout.fillWidth: true
-                Layout.preferredHeight: 46
-                text: root.authenticating ? "Checking…" : "Sign in"
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                width: 38
+                height: 38
+                text: root.authenticating ? "…" : "→"
                 enabled: username.text.length > 0 && !root.authenticating
                 font.family: root.fontFamily
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
+                font.pixelSize: 18
                 contentItem: Text {
                     text: loginButton.text
-                    color: "#21191d"
+                    color: root.color
                     font: loginButton.font
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
                 background: Rectangle {
-                    radius: root.radiusMedium
-                    color: loginButton.down ? "#bd795b" : root.accentColor
+                    radius: width / 2
+                    color: loginButton.down ? Qt.darker(root.accentColor, 1.2) : root.accentColor
+                    border.width: loginButton.activeFocus ? 2 : 0
+                    border.color: root.textColor
                     opacity: loginButton.enabled ? 1 : 0.45
                 }
                 KeyNavigation.backtab: password
-                KeyNavigation.tab: password
+                KeyNavigation.tab: username
                 onClicked: root.attemptLogin()
             }
+        }
+
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            height: 20
+            text: keyboard.capsLock && root.statusText.length === 0 ? "Caps Lock is on" : root.statusText
+            color: root.statusColor
+            font.family: root.fontFamily
+            font.pixelSize: 13
         }
     }
 
@@ -356,58 +275,51 @@ Rectangle {
         anchors.margins: 24
         spacing: 8
 
-        QQC2.Button {
-            id: restartButton
+        PowerButton {
             visible: sddm.canReboot
             text: root.pendingPowerAction === "restart" ? "Confirm restart" : "Restart"
-            font.family: root.fontFamily
-            contentItem: Text {
-                text: restartButton.text
-                color: root.mutedColor
-                font: restartButton.font
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-            }
-            background: Rectangle {
-                radius: root.radiusSmall
-                color: restartButton.down ? root.surfaceRaised : "transparent"
-                border.width: root.borderWidth
-                border.color: restartButton.activeFocus ? root.accentColor : root.borderColor
-            }
             onClicked: root.requestPower("restart")
         }
 
-        QQC2.Button {
-            id: shutdownButton
+        PowerButton {
             visible: sddm.canPowerOff
             text: root.pendingPowerAction === "shutdown" ? "Confirm power off" : "Power off"
-            font.family: root.fontFamily
-            contentItem: Text {
-                text: shutdownButton.text
-                color: root.mutedColor
-                font: shutdownButton.font
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-            }
-            background: Rectangle {
-                radius: root.radiusSmall
-                color: shutdownButton.down ? root.surfaceRaised : "transparent"
-                border.width: root.borderWidth
-                border.color: shutdownButton.activeFocus ? root.accentColor : root.borderColor
-            }
             onClicked: root.requestPower("shutdown")
+        }
+    }
+
+    component PowerButton: QQC2.Button {
+        id: powerButton
+        leftPadding: 16
+        rightPadding: 16
+        topPadding: 9
+        bottomPadding: 9
+        font.family: root.fontFamily
+        font.pixelSize: 13
+        contentItem: Text {
+            text: powerButton.text
+            color: root.textColor
+            opacity: 0.8
+            font: powerButton.font
+        }
+        background: Rectangle {
+            radius: root.radiusMedium
+            color: Qt.rgba(root.surface.r, root.surface.g, root.surface.b,
+                powerButton.down || powerButton.hovered ? 0.85 : 0.5)
+            border.width: powerButton.activeFocus ? 1 : 0
+            border.color: root.accentColor
         }
     }
 
     Text {
         anchors.left: parent.left
         anchors.bottom: parent.bottom
-        anchors.margins: 26
-        text: root.angular ? "COZY / A QUIET PLACE TO MAKE THINGS" : "a quiet place to make things"
-        color: "#737d6f69"
+        anchors.margins: 32
+        text: sddm.hostName
+        color: root.mutedColor
+        opacity: 0.7
         font.family: root.fontFamily
-        font.pixelSize: 11
-        font.letterSpacing: 1.2
+        font.pixelSize: 13
     }
 
     Component.onCompleted: {

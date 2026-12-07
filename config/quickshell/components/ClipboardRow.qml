@@ -12,9 +12,7 @@ Rectangle {
     width: 100
     height: 50
     radius: Theme.radiusMedium
-    color: selected || hover.hovered ? Theme.surfaceHover : "transparent"
-    border.width: selected ? 1 : 0
-    border.color: Theme.accentBorder
+    color: selected || hover.hovered ? Theme.accentSoft : "transparent"
 
     Rectangle {
         id: typeIcon
@@ -28,10 +26,10 @@ Rectangle {
 
         Text {
             anchors.centerIn: parent
-            text: root.entry.image ? "▧" : "T"
-            color: root.entry.image ? Theme.accent : Theme.sage
-            font.family: Theme.monoFamily
-            font.pixelSize: Theme.fontSize(11)
+            text: Theme.icon(root.entry.image ? "image" : "text")
+            color: root.entry.image ? Theme.accent : Theme.textMuted
+            font.family: Theme.iconFamily
+            font.pixelSize: Theme.fontSize(15)
             font.weight: Theme.strongWeight
         }
     }
@@ -71,11 +69,10 @@ Rectangle {
         anchors.right: parent.right
         anchors.rightMargin: Theme.spaceMd
         anchors.verticalCenter: parent.verticalCenter
-        text: "×"
+        text: Theme.icon("close")
         color: deleteHover.hovered ? Theme.danger : Theme.textMuted
-        font.family: Theme.monoFamily
-        font.weight: Theme.bodyWeight
         font.pixelSize: Theme.fontSize(13)
+        font.family: Theme.iconFamily
 
         HoverHandler { id: deleteHover }
         TapHandler {

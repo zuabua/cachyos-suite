@@ -123,7 +123,7 @@ PanelWindow {
     screen: targetScreen
     anchors { top: true; bottom: true; left: true; right: true }
     exclusiveZone: 0
-    color: "#720d0b0c"
+    color: Theme.scrim
     visible: false
     WlrLayershell.namespace: "cozy-keybinds-flat"
     WlrLayershell.layer: WlrLayer.Overlay
@@ -172,7 +172,7 @@ PanelWindow {
                 Text {
                     text: root.bindings.length + " registered"
                     color: Theme.textMuted
-                    font.family: Theme.monoFamily
+                    font.family: Theme.fontFamily
                     font.weight: Theme.bodyWeight
                     font.pixelSize: Theme.fontSize(10)
                     anchors.verticalCenter: parent.verticalCenter
@@ -192,11 +192,10 @@ PanelWindow {
                     anchors.left: parent.left
                     anchors.leftMargin: Theme.spaceLg
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "⌕"
-                    color: Theme.sage
-                    font.family: Theme.monoFamily
-                    font.weight: Theme.bodyWeight
+                    text: Theme.icon("search")
+                    color: Theme.accent
                     font.pixelSize: Theme.fontSize(18)
+                    font.family: Theme.iconFamily
                 }
 
                 TextInput {
@@ -286,7 +285,7 @@ PanelWindow {
             ScrollableList {
                 id: bindingList
                 width: parent.width
-                height: parent.height - 22 - 52 - 27 - 66 - Theme.spaceMd * 4
+                height: parent.height - 22 - 52 - 27 - 20 - Theme.spaceMd * 4
                 model: root.filteredBindings
                 currentIndex: root.selectedIndex
                 onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
@@ -296,9 +295,9 @@ PanelWindow {
                     width: bindingList.width
                     height: 52
                     radius: Theme.radiusMedium
-                    color: index === root.selectedIndex ? Theme.surfaceHover : "transparent"
+                    color: index === root.selectedIndex ? Theme.accentSoft : "transparent"
                     border.width: 1
-                    border.color: index === root.selectedIndex ? Theme.accentBorder : "transparent"
+                    border.color: "transparent"
 
                     Column {
                         anchors.left: parent.left
@@ -316,7 +315,7 @@ PanelWindow {
                         Text {
                             text: modelData.category
                             color: Theme.textMuted
-                            font.family: Theme.monoFamily
+                            font.family: Theme.fontFamily
                             font.weight: Theme.bodyWeight
                             font.pixelSize: Theme.fontSize(9)
                         }
@@ -337,8 +336,8 @@ PanelWindow {
                             id: chordText
                             anchors.centerIn: parent
                             text: modelData.chord
-                            color: Theme.sage
-                            font.family: Theme.monoFamily
+                            color: Theme.accent
+                            font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSize(10)
                             font.weight: Theme.strongWeight
                         }
@@ -364,7 +363,7 @@ PanelWindow {
                 text: "↑↓ browse   type to search   esc close"
                 color: Theme.textMuted
                 opacity: 0.66
-                font.family: Theme.monoFamily
+                font.family: Theme.fontFamily
                 font.weight: Theme.bodyWeight
                 font.pixelSize: Theme.fontSize(9)
             }

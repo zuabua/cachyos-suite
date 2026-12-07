@@ -41,7 +41,7 @@ are implementation boundaries and may be less friendly for interactive use.
 | --- | --- |
 | Entry point and lifecycle | `cozy`, `cozy-shell`, `cozy-lifecycle`, `cozy-setup`, `cozy-nested` |
 | Appearance and compositor state | `cozy-theme`, `cozy-wallpaper`, `cozy-mode`, `cozy-bar`, `cozy-display`, `cozy-input`, `cozy-window-rules` |
-| Daily tools | `cozy-capture`, `cozy-terminal`, `cozy-pomodoro`, `cozy-calendar`, `cozy-clipboard`, `cozy-inbox`, `cozy-launcher`, `cozy-scene` |
+| Daily tools | `cozy-capture`, `cozy-terminal`, `cozy-pomodoro`, `cozy-calendar`, `cozy-clipboard`, `cozy-inbox`, `cozy-launcher`, `cozy-scene`, `cozy-morning` |
 | Hardware and services | `cozy-hardware`, `cozy-brightness`, `cozy-battery`, `cozy-network`, `cozy-storage`, `cozy-notifications`, `cozy-notify` |
 | Personal data protection | `cozy-protect` |
 | Gaming and diagnostics | `cozy-game-auto`, `cozy-game-check`, `cozy-gpu`, `cozy-idle`, `cozy-lock-status`, `cozy-ipc`, `cozy-log`, `cozy-dev` |
@@ -256,7 +256,22 @@ notification. File locking prevents overlapping updates.
 - Normal caller: timer UI and `cozy timer`.
 - Commands: `status`, `start`, `pause`, `toggle`, `reset`, `select work|break`,
   `tick`.
-- State: `~/.config/cozy/pomodoro.json` and its lock file.
+- State: `~/.config/cozy/pomodoro.json` and its lock file. Each finished focus
+  session is also added to `~/.config/cozy/focus-log.json` (per day, kept for 60
+  days) so the morning greeting can report yesterday's total.
+
+### [`cozy-morning`](../bin/cozy-morning) — the daily greeting
+
+Answers the clock's question "is there a greeting to show?" at most once per
+day (a day starts at 04:00). The answer carries the greeting, yesterday's focus
+total, and today's weather when a town has been chosen.
+
+- Normal caller: the shell at startup and after unlocking (`cozy-idle lock`).
+- Commands: `check [--force]`, `status`, `enable on|off`, `place TOWN|off`.
+- State: `~/.config/cozy/morning.json`.
+- Network: none until `place` is used. `place` looks the town up once at
+  open-meteo.com; each greeting then requests the forecast for that position
+  rounded to two decimals. A failed lookup just leaves the weather out.
 
 ### [`cozy-calendar`](../bin/cozy-calendar) — local agenda reader
 

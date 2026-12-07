@@ -14,7 +14,7 @@ Rectangle {
     readonly property string displayName: device.name.length > 0
         ? device.name : device.deviceName.length > 0 ? device.deviceName : device.address
 
-    width: 270
+    width: parent ? parent.width : 328
     height: 44
     radius: Theme.radiusMedium
     color: hover.hovered || confirming ? Theme.surfaceHover : "transparent"
@@ -32,11 +32,10 @@ Rectangle {
 
         Text {
             anchors.centerIn: parent
-            text: "Bt"
+            text: Theme.icon("bluetooth")
             color: root.device.connected ? Theme.accent : Theme.sage
-            font.family: Theme.monoFamily
-            font.pixelSize: Theme.fontSize(8)
-            font.weight: Theme.strongWeight
+            font.pixelSize: Theme.fontSize(13)
+            font.family: Theme.iconFamily
         }
     }
 

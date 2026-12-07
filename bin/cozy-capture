@@ -34,6 +34,21 @@ notify() {
   }' | "${SCRIPT_DIR}/cozy-notify" send >/dev/null 2>&1 || true
 }
 
+# Keep the newest capture where the clock can show it, then say so. A copied
+# picture lives only in the runtime directory; a saved one is linked from there.
+announce_capture() {
+  local kind="$1" source="$2" directory="${XDG_RUNTIME_DIR:-/tmp}/cozy" fallback="$3"
+  mkdir -p -m 700 -- "${directory}"
+  if [[ "${kind}" == saved ]]; then
+    ln -sfn -- "${source}" "${directory}/capture.png"
+  else
+    rm -f -- "${directory}/capture.png"
+    mv -- "${source}" "${directory}/capture.png"
+  fi
+  "${SCRIPT_DIR}/cozy-ipc" shell island captured "${kind}" >/dev/null 2>&1 \
+    || notify "${fallback}" ''
+}
+
 select_region() {
   slurp \
     -b '#17141699' \
@@ -158,21 +173,25 @@ capture_ocr() {
 
 case "${1:-}" in
   full-copy)
-    grim - | wl-copy --type image/png
-    notify 'Screenshot copied' 'All displays are on the clipboard.'
+    capture="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/cozy-capture.XXXXXX.png")"
+    grim "${capture}"
+    wl-copy --type image/png <"${capture}"
+    announce_capture copied "${capture}" 'Screenshot copied'
     ;;
   region-copy)
     geometry="$(select_region)" || exit 0
     [[ -n "${geometry}" ]] || exit 0
-    grim -g "${geometry}" - | wl-copy --type image/png
-    notify 'Region copied' 'The selected area is on the clipboard.'
+    capture="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/cozy-capture.XXXXXX.png")"
+    grim -g "${geometry}" "${capture}"
+    wl-copy --type image/png <"${capture}"
+    announce_capture copied "${capture}" 'Region copied'
     ;;
   region-save)
     geometry="$(select_region)" || exit 0
     [[ -n "${geometry}" ]] || exit 0
     destination="$(next_screenshot_path)"
     grim -g "${geometry}" "${destination}"
-    notify 'Screenshot saved' "${destination}"
+    announce_capture saved "${destination}" 'Screenshot saved'
     ;;
   annotate)
     geometry="$(select_region)" || exit 0

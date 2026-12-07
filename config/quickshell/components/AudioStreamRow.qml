@@ -49,7 +49,7 @@ Rectangle {
         font.pixelSize: Theme.fontSize(8)
     }
 
-    Slider {
+    CozySlider {
         id: streamSlider
         anchors.left: parent.left
         anchors.leftMargin: Theme.spaceSm
@@ -101,7 +101,7 @@ Rectangle {
         text: root.available && root.stream.audio.muted ? "muted"
             : root.available ? Math.round(root.stream.audio.volume * 100) + "%" : "--"
         color: root.available && root.stream.audio.muted ? Theme.danger : Theme.textMuted
-        font.family: Theme.monoFamily
+        font.family: Theme.fontFamily
         font.weight: Theme.bodyWeight
         font.pixelSize: Theme.fontSize(9)
 

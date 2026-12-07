@@ -807,8 +807,8 @@ PopupWindow {
     anchor.item: anchorItem
     anchor.edges: Edges.Bottom | Edges.Right
     anchor.gravity: Edges.Bottom | Edges.Left
-    anchor.margins.top: Theme.spaceXl + 6
-    implicitWidth: 306
+    anchor.margins.bottom: -Theme.popoverGap
+    implicitWidth: 360
     implicitHeight: page === "wifi" ? (passwordNetwork !== null ? 500 : 420)
         : page === "enterprise" ? 560
         : page === "bluetooth" ? 420
@@ -816,7 +816,7 @@ PopupWindow {
             245 + root.externalBrightnessMonitors.length * 80)
         : page === "storage" ? (storagePasswordVolume !== null ? 540 : 460)
         : page === "theme" ? 448
-        : page === "windows" ? 500 : 394
+        : page === "windows" ? 500 : 376
     color: "transparent"
     grabFocus: true
 
@@ -1042,11 +1042,10 @@ PopupWindow {
 
                     Text {
                         anchors.centerIn: parent
-                        text: "⚙"
+                        text: Theme.icon("cog")
                         color: settingsHover.hovered ? Theme.text : Theme.textMuted
-                        font.family: Theme.fontFamily
-                        font.weight: Theme.bodyWeight
                         font.pixelSize: Theme.fontSize(15)
+                        font.family: Theme.iconFamily
                     }
 
                     HoverHandler { id: settingsHover }
@@ -1060,7 +1059,7 @@ PopupWindow {
                 rowSpacing: Theme.spaceSm
 
                 QuickSettingTile {
-                    symbol: "Wi"
+                    symbol: Theme.icon("wifi")
                     title: "Wi-Fi"
                     highlightColor: Theme.blue
                     detail: root.wifiDetail()
@@ -1072,7 +1071,7 @@ PopupWindow {
                 }
 
                 QuickSettingTile {
-                    symbol: "Bt"
+                    symbol: Theme.icon("bluetooth")
                     title: "Bluetooth"
                     highlightColor: Theme.purple
                     detail: root.bluetoothDetail()
@@ -1084,7 +1083,7 @@ PopupWindow {
                 }
 
                 QuickSettingTile {
-                    symbol: "F"
+                    symbol: Theme.icon("focus")
                     title: "Focus"
                     highlightColor: Theme.sage
                     detail: root.modeController.pendingMode.length > 0
@@ -1097,7 +1096,7 @@ PopupWindow {
                 }
 
                 QuickSettingTile {
-                    symbol: "G"
+                    symbol: Theme.icon("game")
                     title: "Gaming"
                     highlightColor: Theme.warning
                     detail: root.modeController.pendingMode.length > 0
@@ -1110,7 +1109,7 @@ PopupWindow {
                 }
 
                 QuickSettingTile {
-                    symbol: "Th"
+                    symbol: Theme.icon("palette")
                     title: "Theme"
                     highlightColor: Theme.cyan
                     detail: root.themeController.busy ? "Changing…" : root.themeController.activeName
@@ -1122,7 +1121,7 @@ PopupWindow {
                 }
 
                 QuickSettingTile {
-                    symbol: "↥"
+                    symbol: Theme.icon("storage")
                     title: "Storage"
                     highlightColor: Theme.sage
                     detail: !root.storageController.available && !root.storageController.mtpAvailable
@@ -1147,9 +1146,10 @@ PopupWindow {
                     width: 18
                     height: 24
                     verticalAlignment: Text.AlignVCenter
-                    text: "☼"
+                    text: Theme.icon("brightness")
                     color: Theme.accent
                     font.pixelSize: Theme.fontSize(15)
+                    font.family: Theme.iconFamily
                 }
 
                 Slider {
@@ -1196,11 +1196,10 @@ PopupWindow {
                     height: 24
                     verticalAlignment: Text.AlignVCenter
                     horizontalAlignment: Text.AlignHCenter
-                    text: "›"
+                    text: Theme.icon("right")
                     color: brightnessDetailsHover.hovered ? Theme.text : Theme.textMuted
-                    font.family: Theme.monoFamily
-                    font.weight: Theme.bodyWeight
                     font.pixelSize: Theme.fontSize(15)
+                    font.family: Theme.iconFamily
                     HoverHandler { id: brightnessDetailsHover }
                     TapHandler { onTapped: root.openBrightnessPage() }
                 }
@@ -1218,23 +1217,25 @@ PopupWindow {
 
                 Repeater {
                     model: [
-                        { "label": "lock", "available": true },
-                        { "label": "logout", "available": true },
-                        { "label": "power", "available": true }
+                        { "label": "lock", "icon": "lock", "available": true },
+                        { "label": "logout", "icon": "logout", "available": true },
+                        { "label": "power", "icon": "power", "available": true }
                     ]
 
                     Rectangle {
                         id: actionButton
                         required property var modelData
-                        width: 78
-                        height: 30
+                        width: 104
+                        height: 36
                         radius: Theme.radiusSmall
-                        color: actionHover.hovered && modelData.available ? Theme.surfaceHover : "transparent"
+                        color: actionHover.hovered && modelData.available ? Theme.surfaceHover : Theme.surface
                         opacity: modelData.available ? 1 : 0.45
 
                         Text {
                             anchors.centerIn: parent
-                            text: actionButton.modelData.label
+                            text: "<font face='" + Theme.iconFamily + "'>" + Theme.icon(actionButton.modelData.icon) + "</font>&nbsp;&nbsp;"
+                                + actionButton.modelData.label.charAt(0).toUpperCase() + actionButton.modelData.label.slice(1)
+                            textFormat: Text.StyledText
                             color: actionButton.modelData.label === "power" ? Theme.danger : Theme.textMuted
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSize(11)
@@ -1247,7 +1248,7 @@ PopupWindow {
                             onTapped: {
                                 if (actionButton.modelData.label === "lock") {
                                     root.visible = false;
-                                    Quickshell.execDetached(["hyprlock"]);
+                                    Quickshell.execDetached([Quickshell.env("HOME") + "/.local/bin/cozy-idle", "lock"]);
                                 } else if (actionButton.modelData.label === "logout") {
                                     root.openSessionPage("logout");
                                 } else {
@@ -1278,7 +1279,7 @@ PopupWindow {
                     height: 30
                     radius: Theme.radiusSmall
                     color: brightnessBackHover.hovered ? Theme.surfaceHover : "transparent"
-                    Text { anchors.centerIn: parent; text: "‹"; color: Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(20) }
+                    Text { anchors.centerIn: parent; text: Theme.icon("left"); color: Theme.textMuted; font.pixelSize: Theme.fontSize(20); font.family: Theme.iconFamily }
                     HoverHandler { id: brightnessBackHover }
                     TapHandler { onTapped: root.closeBrightnessPage() }
                 }
@@ -1299,7 +1300,7 @@ PopupWindow {
                     height: 30
                     radius: Theme.radiusSmall
                     color: brightnessRefreshHover.hovered ? Theme.surfaceHover : "transparent"
-                    Text { anchors.centerIn: parent; text: "↻"; color: Theme.textMuted; font.family: Theme.monoFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(13) }
+                    Text { anchors.centerIn: parent; text: Theme.icon("refresh"); color: Theme.textMuted; font.pixelSize: Theme.fontSize(13); font.family: Theme.iconFamily }
                     HoverHandler { id: brightnessRefreshHover }
                     TapHandler { onTapped: root.refreshBrightness() }
                 }
@@ -1348,7 +1349,7 @@ PopupWindow {
                             anchors.topMargin: 8
                             text: root.brightnessAvailable ? Math.round(root.brightness * 100) + "%" : "unavailable"
                             color: Theme.textMuted
-                            font.family: Theme.monoFamily
+                            font.family: Theme.fontFamily
                             font.weight: Theme.bodyWeight
                             font.pixelSize: Theme.fontSize(8)
                         }
@@ -1461,7 +1462,7 @@ PopupWindow {
                     height: 30
                     radius: Theme.radiusSmall
                     color: storageBackHover.hovered ? Theme.surfaceHover : "transparent"
-                    Text { anchors.centerIn: parent; text: "‹"; color: Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(20) }
+                    Text { anchors.centerIn: parent; text: Theme.icon("left"); color: Theme.textMuted; font.pixelSize: Theme.fontSize(20); font.family: Theme.iconFamily }
                     HoverHandler { id: storageBackHover }
                     TapHandler { onTapped: root.closeStoragePage() }
                 }
@@ -1482,7 +1483,7 @@ PopupWindow {
                     height: 30
                     radius: Theme.radiusSmall
                     color: storageRefreshHover.hovered ? Theme.surfaceHover : "transparent"
-                    Text { anchors.centerIn: parent; text: "↻"; color: Theme.textMuted; font.family: Theme.monoFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(13) }
+                    Text { anchors.centerIn: parent; text: Theme.icon("refresh"); color: Theme.textMuted; font.pixelSize: Theme.fontSize(13); font.family: Theme.iconFamily }
                     HoverHandler { id: storageRefreshHover }
                     TapHandler { onTapped: root.storageController.refresh() }
                 }
@@ -1593,7 +1594,7 @@ PopupWindow {
                         visible: root.storageController.phones.length > 0
                         text: "PHONES"
                         color: Theme.textMuted
-                        font.family: Theme.monoFamily
+                        font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSize(8)
                         font.weight: Theme.strongWeight
                     }
@@ -1614,7 +1615,7 @@ PopupWindow {
                             && root.storageController.phones.length > 0
                         text: "DRIVES"
                         color: Theme.textMuted
-                        font.family: Theme.monoFamily
+                        font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSize(8)
                         font.weight: Theme.strongWeight
                     }
@@ -1667,11 +1668,10 @@ PopupWindow {
 
                     Text {
                         anchors.centerIn: parent
-                        text: "‹"
+                        text: Theme.icon("left")
                         color: Theme.textMuted
-                        font.family: Theme.fontFamily
-                        font.weight: Theme.bodyWeight
                         font.pixelSize: Theme.fontSize(20)
+                        font.family: Theme.iconFamily
                     }
 
                     HoverHandler { id: windowsBackHover }
@@ -1790,7 +1790,7 @@ PopupWindow {
                 spacing: Theme.spaceSm
 
                 Rectangle {
-                    width: 127
+                    width: 160
                     height: 42
                     radius: Theme.radiusMedium
                     color: gameRuleHover.hovered ? Theme.surfaceHover : Theme.surface
@@ -1832,7 +1832,7 @@ PopupWindow {
                 }
 
                 Rectangle {
-                    width: 127
+                    width: 160
                     height: 42
                     radius: Theme.radiusMedium
                     color: followRuleHover.hovered ? Theme.surfaceHover : Theme.surface
@@ -1962,11 +1962,10 @@ PopupWindow {
 
                     Text {
                         anchors.centerIn: parent
-                        text: "‹"
+                        text: Theme.icon("left")
                         color: Theme.textMuted
-                        font.family: Theme.fontFamily
-                        font.weight: Theme.bodyWeight
                         font.pixelSize: Theme.fontSize(20)
+                        font.family: Theme.iconFamily
                     }
 
                     HoverHandler { id: themeBackHover }
@@ -2174,11 +2173,10 @@ PopupWindow {
 
                     Text {
                         anchors.centerIn: parent
-                        text: "‹"
+                        text: Theme.icon("left")
                         color: Theme.textMuted
-                        font.family: Theme.fontFamily
-                        font.weight: Theme.bodyWeight
                         font.pixelSize: Theme.fontSize(20)
+                        font.family: Theme.iconFamily
                     }
 
                     HoverHandler { id: backHover }
@@ -2226,7 +2224,7 @@ PopupWindow {
                         text: !Networking.wifiHardwareEnabled ? "blocked"
                             : Networking.wifiEnabled ? "on" : "off"
                         color: Theme.accent
-                        font.family: Theme.monoFamily
+                        font.family: Theme.fontFamily
                         font.weight: Theme.bodyWeight
                         font.pixelSize: Theme.fontSize(9)
                     }
@@ -2279,7 +2277,7 @@ PopupWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             text: root.savedNetworksExpanded ? "⌃" : "⌄"
                             color: Theme.textMuted
-                            font.family: Theme.monoFamily
+                            font.family: Theme.fontFamily
                             font.weight: Theme.bodyWeight
                             font.pixelSize: Theme.fontSize(10)
                         }
@@ -2500,11 +2498,10 @@ PopupWindow {
 
                     Text {
                         anchors.centerIn: parent
-                        text: "‹"
+                        text: Theme.icon("left")
                         color: Theme.textMuted
-                        font.family: Theme.fontFamily
-                        font.weight: Theme.bodyWeight
                         font.pixelSize: Theme.fontSize(20)
+                        font.family: Theme.iconFamily
                     }
 
                     HoverHandler { id: bluetoothBackHover }
@@ -2555,7 +2552,7 @@ PopupWindow {
                             : root.bluetoothAdapter.enabled ? "on" : "off"
                         color: root.bluetoothAdapter !== null && root.bluetoothAdapter.enabled
                             ? Theme.accent : Theme.textMuted
-                        font.family: Theme.monoFamily
+                        font.family: Theme.fontFamily
                         font.weight: Theme.bodyWeight
                         font.pixelSize: Theme.fontSize(9)
                     }
@@ -2617,7 +2614,7 @@ PopupWindow {
                             visible: root.bluetoothPromptValue.length > 0
                             text: root.bluetoothPromptValue
                             color: Theme.accent
-                            font.family: Theme.monoFamily
+                            font.family: Theme.fontFamily
                             font.weight: Theme.bodyWeight
                             font.pixelSize: Theme.fontSize(20)
                             font.letterSpacing: 3
@@ -2639,7 +2636,7 @@ PopupWindow {
                             selectedTextColor: Theme.background
                             inputMethodHints: root.bluetoothPromptType === "passkey"
                                 ? Qt.ImhDigitsOnly : Qt.ImhNone
-                            font.family: Theme.monoFamily
+                            font.family: Theme.fontFamily
                             font.weight: Theme.bodyWeight
                             font.pixelSize: Theme.fontSize(15)
                             maximumLength: root.bluetoothPromptType === "passkey" ? 6 : 16
@@ -2734,7 +2731,7 @@ PopupWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             text: root.pairedDevicesExpanded ? "⌃" : "⌄"
                             color: Theme.textMuted
-                            font.family: Theme.monoFamily
+                            font.family: Theme.fontFamily
                             font.weight: Theme.bodyWeight
                             font.pixelSize: Theme.fontSize(10)
                         }
@@ -2849,11 +2846,10 @@ PopupWindow {
 
                     Text {
                         anchors.centerIn: parent
-                        text: "‹"
+                        text: Theme.icon("left")
                         color: Theme.textMuted
-                        font.family: Theme.fontFamily
-                        font.weight: Theme.bodyWeight
                         font.pixelSize: Theme.fontSize(20)
+                        font.family: Theme.iconFamily
                     }
 
                     HoverHandler { id: sessionBackHover }
@@ -2898,7 +2894,7 @@ PopupWindow {
                     Rectangle {
                         id: sessionChoice
                         required property var modelData
-                        width: 270
+                        width: parent.width
                         height: 48
                         radius: Theme.radiusMedium
                         color: sessionChoiceHover.hovered ? Theme.surfaceHover : "transparent"
@@ -2930,11 +2926,10 @@ PopupWindow {
                             anchors.right: parent.right
                             anchors.rightMargin: Theme.spaceMd
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "›"
+                            text: Theme.icon("right")
                             color: Theme.textMuted
-                            font.family: Theme.monoFamily
-                            font.weight: Theme.bodyWeight
                             font.pixelSize: Theme.fontSize(14)
+                            font.family: Theme.iconFamily
                         }
 
                         HoverHandler { id: sessionChoiceHover }

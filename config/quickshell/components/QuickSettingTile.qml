@@ -15,13 +15,14 @@ Rectangle {
     signal toggled()
     signal detailsRequested()
 
-    width: 131
-    height: 66
+    width: 160
+    height: 64
     radius: Theme.radiusMedium
-    color: active ? Theme.withAlpha(highlightColor, "45") : Theme.surface
+    color: active ? Theme.withAlpha(highlightColor, "24")
+        : hover.hovered ? Theme.surfaceHover : Theme.surface
     border.width: Theme.borderWidth
     border.color: activeFocus ? Theme.accentBorder
-        : active ? Theme.withAlpha(highlightColor, "88") : Theme.border
+        : "transparent"
     opacity: available ? 1 : 0.5
     activeFocusOnTab: available
 
@@ -36,17 +37,17 @@ Rectangle {
         anchors.left: parent.left
         anchors.leftMargin: Theme.spaceMd
         anchors.verticalCenter: parent.verticalCenter
-        width: 34
-        height: 34
-        radius: Theme.radiusMedium
-        color: root.active ? root.highlightColor : Theme.withAlpha(root.highlightColor, "2b")
+        width: 36
+        height: 36
+        radius: 18
+        color: root.active ? root.highlightColor : Theme.withAlpha(root.highlightColor, "22")
 
         Text {
             anchors.centerIn: parent
             text: root.symbol
             color: root.active ? Theme.background : root.highlightColor
-            font.family: Theme.monoFamily
-            font.pixelSize: Theme.fontSize(13)
+            font.family: Theme.iconFamily
+            font.pixelSize: Theme.fontSize(17)
             font.weight: Theme.strongWeight
         }
     }
@@ -85,11 +86,10 @@ Rectangle {
         anchors.rightMargin: Theme.spaceSm
         anchors.verticalCenter: parent.verticalCenter
         visible: root.showDetails
-        text: "›"
+        text: Theme.icon("right")
         color: detailsHover.hovered ? Theme.text : Theme.textMuted
-        font.family: Theme.fontFamily
-        font.weight: Theme.bodyWeight
         font.pixelSize: Theme.fontSize(20)
+        font.family: Theme.iconFamily
 
         HoverHandler { id: detailsHover }
         TapHandler {

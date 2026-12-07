@@ -13,7 +13,7 @@ Rectangle {
         ? player.trackTitle : player ? player.identity : "Media"
 
     implicitWidth: Math.min(252, content.implicitWidth + Theme.spaceMd * 2)
-    implicitHeight: 28
+    implicitHeight: 26
     radius: Theme.radiusSmall
     color: hover.hovered ? Theme.surfaceHover : "transparent"
     clip: true
@@ -33,10 +33,10 @@ Rectangle {
 
             Text {
                 anchors.centerIn: parent
-                text: root.player && root.player.isPlaying ? "Ⅱ" : "▶"
-                color: root.barTextColor
-                font.family: Theme.monoFamily
-                font.pixelSize: Theme.fontSize(root.player && root.player.isPlaying ? 9 : 8)
+                text: Theme.icon(root.player && root.player.isPlaying ? "pause" : "play")
+                color: Theme.accent
+                font.family: Theme.iconFamily
+                font.pixelSize: Theme.barFontSize(14)
                 font.weight: Theme.headingWeight
             }
 

@@ -30,6 +30,9 @@ PanelWindow {
     required property var backupController
     required property var mediaController
     required property var pomodoroController
+    required property var soundController
+    required property var morningController
+    required property var timerController
     required property var agendaController
     readonly property string primaryMonitor: setupController.savedPrimary
         || Quickshell.env("COZY_PRIMARY_MONITOR") || ""
@@ -50,10 +53,10 @@ PanelWindow {
     readonly property bool singleMonitor: Quickshell.screens.length <= 1
     readonly property string layoutTarget: isPrimary ? "primary" : "secondary"
     readonly property string contrastMode: barLayoutController.contrastFor(layoutTarget)
-    readonly property string wallpaperTone: wallpaperController.toneFor(modelData.name)
     readonly property color resolvedBarText: contrastMode === "light" ? Theme.barLightText
-        : contrastMode === "dark" ? Theme.barText
-        : wallpaperTone === "dark" ? Theme.barLightText : Theme.barText
+        : contrastMode === "dark" ? Theme.barText : Theme.text
+    readonly property color islandColor: contrastMode === "light" ? "#cc101214"
+        : contrastMode === "dark" ? "#d9f4f1ea" : Theme.barIslandSurface
     readonly property int firstWorkspace: isPrimary ? 1 : setupController.primaryWorkspaceCount + 1
     readonly property int workspaceCount: singleMonitor
         ? setupController.singleWorkspaceCount
@@ -96,7 +99,7 @@ PanelWindow {
     }
 
     function showNotificationCenter() {
-        notificationToast.hideToast();
+        island.hideToast();
         mediaPopover.visible = false;
         audioPopover.visible = false;
         clockPopover.visible = false;
@@ -121,7 +124,7 @@ PanelWindow {
     // space, so this does not move the windows themselves.
     implicitHeight: Math.max(Theme.barHeight,
         compositorTopGap + windowTopInset)
-    // The bar overlays only its glyphs. It reserves no strip, so tiled windows
+    // The bar overlays only its islands. It reserves no strip, so tiled windows
     // and the wallpaper continue behind the bar exactly like the reference.
     exclusiveZone: 0
     exclusionMode: ExclusionMode.Ignore
@@ -151,10 +154,7 @@ PanelWindow {
         right: true
     }
 
-    // This is a true text-on-wallpaper bar. Giving it a separate namespace
-    // keeps the compositor's glass/blur rule away from the full-width layer;
-    // only the actual labels and indicators remain visible.
-    WlrLayershell.namespace: "cozy-shell-quiet"
+    WlrLayershell.namespace: "cozy-bar"
 
     Item {
         id: systemFallbackAnchor
@@ -167,7 +167,8 @@ PanelWindow {
 
     GlassSurface {
         id: activeApplicationIsland
-        color: Theme.barIslandSurface
+        color: bar.islandColor
+        lit: false
         border.width: Theme.barIslandBorderWidth
         visible: bar.activeApplicationVisible
         anchors.left: workspaceIsland.right
@@ -187,19 +188,43 @@ PanelWindow {
 
     GlassSurface {
         id: workspaceIsland
-        color: Theme.barIslandSurface
+        color: bar.islandColor
+        lit: false
         border.width: Theme.barIslandBorderWidth
         visible: bar.workspaceIslandVisible
         anchors.left: parent.left
         anchors.leftMargin: Theme.barMargin
         anchors.verticalCenter: parent.verticalCenter
         height: Theme.barHeight
-        width: workspaceRow.implicitWidth + Theme.spaceLg * 2
+        width: workspaceRow.implicitWidth + 8
+
+        // One highlight glides between workspaces instead of each pill blinking.
+        Rectangle {
+            id: workspaceBeam
+            readonly property Item target: {
+                for (let i = 0; i < workspaceRepeater.count; ++i) {
+                    const pill = workspaceRepeater.itemAt(i);
+                    if (pill && pill.active)
+                        return pill;
+                }
+                return null;
+            }
+            visible: target !== null && bar.moduleVisible("workspaces")
+            x: workspaceRow.x + (target ? target.x : 0)
+            y: workspaceRow.y + (target ? target.y : 0)
+            width: target ? target.width : 0
+            height: 26
+            radius: 9
+            color: Theme.barAccent
+
+            Behavior on x { NumberAnimation { duration: Theme.animationNormal; easing.type: Easing.OutQuint } }
+            Behavior on width { NumberAnimation { duration: Theme.animationNormal; easing.type: Easing.OutQuint } }
+        }
 
         Row {
             id: workspaceRow
             anchors.centerIn: parent
-            spacing: Theme.spaceXs
+            spacing: 2
 
             LauncherPill {
                 barTextColor: bar.resolvedBarText
@@ -211,12 +236,13 @@ PanelWindow {
                 visible: bar.moduleVisible("launcher") && bar.moduleVisible("workspaces")
                     && bar.modeController.mode === "cozy" && bar.workspaceCount > 0
                 width: 1
-                height: 18
+                height: 14
                 color: Theme.border
                 anchors.verticalCenter: parent.verticalCenter
             }
 
             Repeater {
+                id: workspaceRepeater
                 model: bar.workspaceCount
                 WorkspacePill {
                     required property int index
@@ -230,18 +256,22 @@ PanelWindow {
 
     GlassSurface {
         id: clockIsland
-        color: Theme.barIslandSurface
+        color: bar.islandColor
+        lit: false
         border.width: Theme.barIslandBorderWidth
         visible: bar.moduleVisible("clock")
+        opacity: island.covering ? 0 : 1
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.verticalCenter: parent.verticalCenter
         height: Theme.barHeight
-        width: clockPill.implicitWidth + Theme.spaceLg * 2
+        width: clockPill.implicitWidth + 8
 
         ClockPill {
             id: clockPill
             anchors.centerIn: parent
             date: clock.date
+            pomodoro: bar.pomodoroController
+            timers: bar.timerController
             barTextColor: bar.resolvedBarText
             onToggled: {
                 mediaPopover.visible = false;
@@ -255,19 +285,20 @@ PanelWindow {
 
     GlassSurface {
         id: systemIsland
-        color: Theme.barIslandSurface
+        color: bar.islandColor
+        lit: false
         border.width: Theme.barIslandBorderWidth
         visible: bar.systemIslandVisible
         anchors.right: parent.right
         anchors.rightMargin: Theme.barMargin
         anchors.verticalCenter: parent.verticalCenter
         height: Theme.barHeight
-        width: systemRow.implicitWidth + Theme.spaceLg * 2
+        width: systemRow.implicitWidth + 8
 
         Row {
             id: systemRow
             anchors.centerIn: parent
-            spacing: Theme.spaceSm
+            spacing: 2
 
             MediaPill {
                 id: mediaPill
@@ -311,7 +342,7 @@ PanelWindow {
                 id: audioPill
                 visible: bar.moduleVisible("audio") && bar.modeController.mode === "cozy"
                 barTextColor: bar.resolvedBarText
-                onVolumeAdjusted: hardwareOsd.showVolume()
+                onVolumeAdjusted: island.showVolume()
                 onToggled: {
                     mediaPopover.visible = false;
                     clockPopover.visible = false;
@@ -337,12 +368,12 @@ PanelWindow {
 
     AudioPopover {
         id: audioPopover
-        anchorItem: audioPill.visible ? audioPill : systemFallbackAnchor
+        anchorItem: systemIsland.visible ? systemIsland : systemFallbackAnchor
     }
 
     MediaPopover {
         id: mediaPopover
-        anchorItem: mediaPill.visible ? mediaPill : systemFallbackAnchor
+        anchorItem: systemIsland.visible ? systemIsland : systemFallbackAnchor
         controller: bar.mediaController
     }
 
@@ -356,7 +387,7 @@ PanelWindow {
 
     ClockPopover {
         id: clockPopover
-        anchorItem: clockPill
+        anchorItem: clockIsland
         currentDate: clock.date
         pomodoroController: bar.pomodoroController
         agendaController: bar.agendaController
@@ -364,7 +395,7 @@ PanelWindow {
 
     QuickSettingsPopover {
         id: quickSettingsPopover
-        anchorItem: quickSettingsPill.visible ? quickSettingsPill : systemFallbackAnchor
+        anchorItem: systemIsland.visible ? systemIsland : systemFallbackAnchor
         statusController: bar.statusController
         modeController: bar.modeController
         themeController: bar.themeController
@@ -379,26 +410,20 @@ PanelWindow {
 
     NotificationCenter {
         id: notificationCenter
-        anchorItem: notificationsPill.visible ? notificationsPill : systemFallbackAnchor
+        anchorItem: systemIsland.visible ? systemIsland : systemFallbackAnchor
         notificationService: bar.notificationService
         historyController: bar.notificationController
         onQuietToggleRequested: {
             bar.notificationService.toggleQuiet();
-            hardwareOsd.showQuiet(bar.notificationService.quiet);
+            island.showQuiet(bar.notificationService.quiet);
         }
-    }
-
-    NotificationToast {
-        id: notificationToast
-        anchorItem: notificationsPill.visible ? notificationsPill : systemFallbackAnchor
-        notificationService: bar.notificationService
-        toastEnabled: bar.isPrimary
     }
 
     LauncherOverlay {
         id: launcher
         targetScreen: bar.modelData
         controller: bar.launcherController
+        timers: bar.timerController
     }
 
     ClipboardOverlay {
@@ -436,11 +461,27 @@ PanelWindow {
         barLayoutController: bar.barLayoutController
         clipboardController: bar.clipboardController
         backupController: bar.backupController
+        soundController: bar.soundController
+        morningController: bar.morningController
     }
 
-    HardwareOsd {
-        id: hardwareOsd
+    Island {
+        id: island
         targetScreen: bar.modelData
+        restItem: clockIsland
+        restVisible: bar.visible && bar.moduleVisible("clock")
+        restColor: bar.islandColor
+        notificationService: bar.notificationService
+        mediaController: bar.mediaController
+        modeController: bar.modeController
+        batteryController: bar.batteryController
+        storageController: bar.storageController
+        sounds: bar.soundController
+        morning: bar.morningController
+        timers: bar.timerController
+        announces: bar.isPrimary
+        onMediaRequested: mediaPopover.visible = true
+        onAudioRequested: audioPopover.visible = true
     }
 
     IpcHandler {
@@ -551,6 +592,19 @@ PanelWindow {
 
     IpcHandler {
         enabled: bar.isPrimary
+        target: "clock"
+
+        function toggle(): void {
+            mediaPopover.visible = false;
+            audioPopover.visible = false;
+            quickSettingsPopover.visible = false;
+            notificationCenter.visible = false;
+            clockPopover.visible = !clockPopover.visible;
+        }
+    }
+
+    IpcHandler {
+        enabled: bar.isPrimary
         target: "quicksettings"
 
         function open(page: string): void {
@@ -612,11 +666,26 @@ PanelWindow {
 
     IpcHandler {
         enabled: bar.isPrimary
+        target: "island"
+
+        function captured(kind: string): void { island.showCapture(kind); }
+    }
+
+    IpcHandler {
+        enabled: bar.isPrimary
+        target: "morning"
+
+        function check(): void { island.requestGreeting(); }
+        function preview(): void { bar.morningController.preview(); }
+    }
+
+    IpcHandler {
+        enabled: bar.isPrimary
         target: "osd"
 
-        function volume(): void { hardwareOsd.showVolume(); }
-        function microphone(): void { hardwareOsd.showMicrophone(); }
-        function brightness(): void { hardwareOsd.showBrightness(); }
+        function volume(): void { island.showVolume(); }
+        function microphone(): void { island.showMicrophone(); }
+        function brightness(): void { island.showBrightness(); }
     }
 
     IpcHandler {
@@ -647,7 +716,7 @@ PanelWindow {
 
         function toggle(): void {
             bar.notificationService.toggleQuiet();
-            hardwareOsd.showQuiet(bar.notificationService.quiet);
+            island.showQuiet(bar.notificationService.quiet);
         }
     }
 }

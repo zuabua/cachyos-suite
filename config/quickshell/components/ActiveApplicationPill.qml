@@ -1,5 +1,6 @@
 import QtQuick
-import QtQuick.Controls
+import Quickshell
+import Quickshell.Widgets
 import "../theme"
 
 Rectangle {
@@ -19,8 +20,8 @@ Rectangle {
         return compact.length > 0 ? compact : applicationName;
     }
 
-    implicitWidth: Math.min(maximumWidth, titleText.implicitWidth + Theme.spaceLg * 2)
-    implicitHeight: 28
+    implicitWidth: Math.min(maximumWidth, titleText.implicitWidth + Theme.spaceMd * 2 + (appIcon.visible ? 24 : 0))
+    implicitHeight: 26
     color: "transparent"
     clip: true
 
@@ -28,12 +29,26 @@ Rectangle {
     Accessible.name: applicationName.length > 0
         ? applicationName + " · " + windowTitle : windowTitle
 
+    IconImage {
+        id: appIcon
+        anchors.left: parent.left
+        anchors.leftMargin: Theme.spaceMd
+        anchors.verticalCenter: parent.verticalCenter
+        implicitSize: 16
+        source: {
+            const entry = root.applicationName.length > 0
+                ? DesktopEntries.heuristicLookup(root.applicationName) : null;
+            return Quickshell.iconPath(entry && entry.icon ? entry.icon : root.applicationName, true);
+        }
+        visible: status === Image.Ready
+    }
+
     Text {
         id: titleText
         anchors.left: parent.left
-        anchors.leftMargin: Theme.spaceLg
+        anchors.leftMargin: Theme.spaceMd + (appIcon.visible ? 24 : 0)
         anchors.right: parent.right
-        anchors.rightMargin: Theme.spaceLg
+        anchors.rightMargin: Theme.spaceMd
         anchors.verticalCenter: parent.verticalCenter
         elide: Text.ElideRight
         text: root.windowTitle

@@ -13,7 +13,7 @@ Rectangle {
     radius: Theme.radiusMedium
     color: Theme.surface
     border.width: Theme.borderWidth
-    border.color: Theme.border
+    border.color: "transparent"
 
     Column {
         id: contentColumn

@@ -116,7 +116,7 @@ PanelWindow {
     screen: targetScreen
     anchors { top: true; bottom: true; left: true; right: true }
     exclusiveZone: 0
-    color: "#720d0b0c"
+    color: Theme.scrim
     visible: false
     WlrLayershell.namespace: "cozy-clipboard-flat"
     WlrLayershell.layer: WlrLayer.Overlay
@@ -213,11 +213,10 @@ PanelWindow {
                     anchors.left: parent.left
                     anchors.leftMargin: Theme.spaceLg
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "⌕"
-                    color: Theme.sage
-                    font.family: Theme.monoFamily
-                    font.weight: Theme.bodyWeight
+                    text: Theme.icon("search")
+                    color: Theme.accent
                     font.pixelSize: Theme.fontSize(18)
+                    font.family: Theme.iconFamily
                 }
 
                 TextInput {
@@ -286,7 +285,7 @@ PanelWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.filteredEntries.length + (root.filteredEntries.length === 1 ? " item" : " items")
                     color: Theme.textMuted
-                    font.family: Theme.monoFamily
+                    font.family: Theme.fontFamily
                     font.weight: Theme.bodyWeight
                     font.pixelSize: Theme.fontSize(10)
                 }
@@ -372,7 +371,7 @@ PanelWindow {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: root.selectedEntry !== null ? root.selectedEntry.imageDetail : ""
                                 color: Theme.textMuted
-                                font.family: Theme.monoFamily
+                                font.family: Theme.fontFamily
                                 font.weight: Theme.bodyWeight
                                 font.pixelSize: Theme.fontSize(8)
                             }
@@ -425,7 +424,7 @@ PanelWindow {
                         + "↑↓ move   ↵ copy   del remove   ctrl+del clear   esc close"
                 color: root.error.length > 0 ? Theme.danger : Theme.textMuted
                 opacity: 0.72
-                font.family: Theme.monoFamily
+                font.family: Theme.fontFamily
                 font.weight: Theme.bodyWeight
                 font.pixelSize: Theme.fontSize(9)
             }

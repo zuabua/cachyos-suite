@@ -17,7 +17,7 @@ Rectangle {
         || device.state === BluetoothDeviceState.Connecting
         || device.state === BluetoothDeviceState.Disconnecting
 
-    width: 270
+    width: parent ? parent.width : 328
     height: 48
     radius: Theme.radiusMedium
     color: hover.hovered ? Theme.surfaceHover : "transparent"
@@ -37,12 +37,11 @@ Rectangle {
 
         Text {
             anchors.centerIn: parent
-            text: "Bt"
+            text: Theme.icon("bluetooth")
             color: root.device.connected && root.operationLabel.length === 0
                 ? Theme.accent : Theme.sage
-            font.family: Theme.monoFamily
-            font.pixelSize: Theme.fontSize(10)
-            font.weight: Theme.strongWeight
+            font.pixelSize: Theme.fontSize(13)
+            font.family: Theme.iconFamily
         }
     }
 
@@ -97,7 +96,7 @@ Rectangle {
         text: root.busy ? "…" : root.device.connected ? "×" : root.device.paired ? "›" : "+"
         color: root.device.connected && root.operationLabel.length === 0
             ? Theme.danger : Theme.textMuted
-        font.family: Theme.monoFamily
+        font.family: Theme.fontFamily
         font.weight: Theme.bodyWeight
         font.pixelSize: Theme.fontSize(14)
     }

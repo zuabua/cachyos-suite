@@ -25,6 +25,8 @@ Item {
     property var previousPhones: []
     property bool phoneInventoryLoaded: false
     readonly property int count: volumes.length + phones.length
+
+    signal volumeAdded(var volume)
     signal unlockSucceeded(string device)
     signal unlockFailed(string device)
 
@@ -111,6 +113,10 @@ Item {
             root.previousVolumes = nextVolumes;
             root.inventoryLoaded = true;
             return;
+        }
+        for (let added = 0; added < nextVolumes.length; ++added) {
+            if (!root.containsDevice(root.previousVolumes, String(nextVolumes[added].device || "")))
+                root.volumeAdded(nextVolumes[added]);
         }
         for (let index = 0; index < root.previousVolumes.length; ++index) {
             const previous = root.previousVolumes[index];

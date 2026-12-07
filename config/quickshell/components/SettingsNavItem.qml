@@ -12,10 +12,10 @@ Rectangle {
     signal activated()
 
     width: parent ? parent.width : 210
-    height: 48
+    height: 40
     radius: Theme.radiusMedium
     color: selected ? Theme.accentSoft : hover.hovered ? Theme.surfaceHover : "transparent"
-    border.width: activeFocus ? 2 : selected ? 1 : 0
+    border.width: activeFocus ? 2 : 0
     border.color: Theme.accentBorder
     opacity: available ? 1 : 0.42
     activeFocusOnTab: available
@@ -27,6 +27,16 @@ Rectangle {
     Accessible.onPressAction: if (root.available) root.activated()
 
     Rectangle {
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+        visible: root.selected
+        width: 3
+        height: 18
+        radius: 2
+        color: Theme.accent
+    }
+
+    Rectangle {
         id: mark
         anchors.left: parent.left
         anchors.leftMargin: Theme.spaceSm
@@ -34,14 +44,14 @@ Rectangle {
         width: 30
         height: 30
         radius: Theme.radiusSmall
-        color: root.selected ? Theme.accent : Theme.withAlpha(Theme.textMuted, "18")
+        color: "transparent"
 
         Text {
             anchors.centerIn: parent
             text: root.symbol
-            color: root.selected ? Theme.background : Theme.textMuted
-            font.family: Theme.monoFamily
-            font.pixelSize: Theme.fontSize(11)
+            color: root.selected ? Theme.accent : Theme.textMuted
+            font.family: Theme.iconFamily
+            font.pixelSize: Theme.fontSize(15)
             font.weight: Theme.strongWeight
         }
     }
@@ -59,14 +69,14 @@ Rectangle {
             text: root.title
             color: root.selected ? Theme.text : Theme.textMuted
             font.family: Theme.fontFamily
-            font.pixelSize: Theme.fontSize(11)
-            font.weight: Theme.strongWeight
+            font.pixelSize: Theme.fontSize(12)
+            font.weight: root.selected ? Theme.strongWeight : Theme.mediumWeight
             elide: Text.ElideRight
         }
 
         Text {
             width: parent.width
-            visible: root.subtitle.length > 0
+            visible: false
             text: root.subtitle
             color: Theme.textMuted
             opacity: 0.72

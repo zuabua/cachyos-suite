@@ -30,7 +30,7 @@ Rectangle {
             anchors.centerIn: parent
             text: root.volume.kind === "sd" ? "SD" : "USB"
             color: Theme.accent
-            font.family: Theme.monoFamily
+            font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSize(9)
             font.weight: Theme.strongWeight
         }

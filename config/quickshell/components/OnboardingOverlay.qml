@@ -69,7 +69,7 @@ PanelWindow {
                 Text {
                     text: (root.page + 1) + " / 4"
                     color: Theme.textMuted
-                    font.family: Theme.monoFamily
+                    font.family: Theme.fontFamily
                     font.weight: Theme.bodyWeight
                     font.pixelSize: Theme.fontSize(10)
                 }
@@ -170,7 +170,7 @@ PanelWindow {
                                 Text {
                                     text: modelData.name
                                     color: Theme.text
-                                    font.family: Theme.monoFamily
+                                    font.family: Theme.fontFamily
                                     font.pixelSize: Theme.fontSize(12)
                                     font.weight: Theme.strongWeight
                                 }
@@ -423,7 +423,7 @@ PanelWindow {
                                 width: parent.width
                                 Text { text: modelData.label; color: Theme.text; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(10) }
                                 Item { width: parent.width - 150; height: 1 }
-                                Text { text: Math.round(root.controller.idle[modelData.key] / 60) + " min"; color: Theme.accent; font.family: Theme.monoFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(10) }
+                                Text { text: Math.round(root.controller.idle[modelData.key] / 60) + " min"; color: Theme.accent; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(10) }
                             }
                             Slider {
                                 width: parent.width

@@ -144,11 +144,10 @@ Item {
 
                 Text {
                     anchors.centerIn: parent
-                    text: "‹"
+                    text: Theme.icon("left")
                     color: Theme.textMuted
-                    font.family: Theme.fontFamily
-                    font.weight: Theme.bodyWeight
                     font.pixelSize: Theme.fontSize(20)
+                    font.family: Theme.iconFamily
                 }
                 HoverHandler { id: backHover }
                 TapHandler { onTapped: root.backRequested() }
@@ -252,7 +251,7 @@ Item {
                                 anchors.centerIn: parent
                                 text: modelData
                                 color: root.eap === modelData.toLowerCase() ? Theme.text : Theme.textMuted
-                                font.family: Theme.monoFamily
+                                font.family: Theme.fontFamily
                                 font.weight: Theme.bodyWeight
                                 font.pixelSize: Theme.fontSize(9)
                             }
@@ -282,7 +281,7 @@ Item {
                             height: 28
                             radius: Theme.radiusSmall
                             color: root.inner === modelData.toLowerCase() ? Theme.surfaceHover : "transparent"
-                            Text { anchors.centerIn: parent; text: modelData; color: root.inner === modelData.toLowerCase() ? Theme.text : Theme.textMuted; font.family: Theme.monoFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(8) }
+                            Text { anchors.centerIn: parent; text: modelData; color: root.inner === modelData.toLowerCase() ? Theme.text : Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(8) }
                             TapHandler { onTapped: root.inner = modelData.toLowerCase() }
                         }
                     }
@@ -298,7 +297,7 @@ Item {
                     border.width: 1
                     border.color: Theme.border
                     Text { anchors.left: parent.left; anchors.leftMargin: Theme.spaceMd; anchors.verticalCenter: parent.verticalCenter; text: "Use system CA certificates"; color: Theme.text; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(9) }
-                    Text { anchors.right: parent.right; anchors.rightMargin: Theme.spaceMd; anchors.verticalCenter: parent.verticalCenter; text: root.systemCa ? "on" : "off"; color: root.systemCa ? Theme.accent : Theme.textMuted; font.family: Theme.monoFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(9) }
+                    Text { anchors.right: parent.right; anchors.rightMargin: Theme.spaceMd; anchors.verticalCenter: parent.verticalCenter; text: root.systemCa ? "on" : "off"; color: root.systemCa ? Theme.accent : Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(9) }
                     HoverHandler { id: systemCaHover }
                     TapHandler { onTapped: root.systemCa = !root.systemCa }
                 }
@@ -315,7 +314,7 @@ Item {
                     border.width: 1
                     border.color: Theme.border
                     Text { anchors.left: parent.left; anchors.leftMargin: Theme.spaceMd; anchors.verticalCenter: parent.verticalCenter; text: "Remember secret"; color: Theme.text; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(9) }
-                    Text { anchors.right: parent.right; anchors.rightMargin: Theme.spaceMd; anchors.verticalCenter: parent.verticalCenter; text: root.remember ? "on" : "ask each time"; color: root.remember ? Theme.accent : Theme.textMuted; font.family: Theme.monoFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(8) }
+                    Text { anchors.right: parent.right; anchors.rightMargin: Theme.spaceMd; anchors.verticalCenter: parent.verticalCenter; text: root.remember ? "on" : "ask each time"; color: root.remember ? Theme.accent : Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(8) }
                     HoverHandler { id: rememberHover }
                     TapHandler { onTapped: root.remember = !root.remember }
                 }

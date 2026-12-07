@@ -50,7 +50,7 @@ PanelWindow {
     screen: targetScreen
     anchors { top: true; bottom: true; left: true; right: true }
     exclusiveZone: 0
-    color: "#720d0b0c"
+    color: Theme.scrim
     visible: false
     WlrLayershell.namespace: "cozy-inbox-flat"
     WlrLayershell.layer: WlrLayer.Overlay
@@ -102,7 +102,7 @@ PanelWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     text: "Esc"
                     color: Theme.textMuted
-                    font.family: Theme.monoFamily
+                    font.family: Theme.fontFamily
                     font.weight: Theme.bodyWeight
                     font.pixelSize: Theme.fontSize(9)
                     TapHandler { onTapped: root.close() }
@@ -223,18 +223,17 @@ PanelWindow {
                         height: 40
                         radius: Theme.radiusSmall
                         color: captureHover.hovered ? Theme.surfaceHover : "transparent"
-                        Text { anchors.left: parent.left; anchors.leftMargin: Theme.spaceSm; anchors.verticalCenter: parent.verticalCenter; width: 54; text: String(captureRow.modelData.kind || "note"); color: Theme.accent; font.family: Theme.monoFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(8) }
+                        Text { anchors.left: parent.left; anchors.leftMargin: Theme.spaceSm; anchors.verticalCenter: parent.verticalCenter; width: 54; text: String(captureRow.modelData.kind || "note"); color: Theme.accent; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(8) }
                         Text { anchors.left: parent.left; anchors.leftMargin: 68; anchors.right: deleteText.left; anchors.rightMargin: Theme.spaceSm; anchors.verticalCenter: parent.verticalCenter; text: String(captureRow.modelData.content || "").replace(/\s+/g, " "); elide: Text.ElideRight; color: Theme.text; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(10) }
                         Text {
                             id: deleteText
                             anchors.right: parent.right
                             anchors.rightMargin: Theme.spaceSm
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "×"
+                            text: Theme.icon("close")
                             color: deleteHover.hovered ? Theme.danger : Theme.textMuted
-                            font.family: Theme.monoFamily
-                            font.weight: Theme.bodyWeight
                             font.pixelSize: Theme.fontSize(13)
+                            font.family: Theme.iconFamily
                             HoverHandler { id: deleteHover }
                             TapHandler { onTapped: root.controller.remove(captureRow.modelData.id) }
                         }

@@ -74,6 +74,7 @@ end
 hl.bind(mod .. " + Q", hl.dsp.exec_cmd("kitty"), { description = "Open terminal" })
 hl.bind(mod .. " + E", hl.dsp.exec_cmd("thunar"), { description = "Open files" })
 hl.bind(mod .. " + R", hl.dsp.exec_cmd("cozy-ipc shell launcher toggle"), { description = "Open application launcher" })
+hl.bind(mod .. " + TAB", hl.dsp.exec_cmd("cozy-ipc shell overview toggle"), { description = "Show all workspaces" })
 hl.bind(mod .. " + V", hl.dsp.exec_cmd("cozy-ipc shell clipboard toggle"), { description = "Open clipboard history" })
 hl.bind(mod .. " + W", hl.dsp.exec_cmd("cozy-ipc shell wallpaper toggle"), { description = "Open wallpaper picker" })
 hl.bind(mod .. " + period", hl.dsp.exec_cmd("rofimoji --selector fuzzel --action type --typer wtype"), { description = "Open emoji picker" })
@@ -89,7 +90,7 @@ hl.bind(mod .. " + SHIFT + G", hl.dsp.window.pin(), { description = "Pin floatin
 hl.bind(mod .. " + mouse:272", hl.dsp.window.drag(), { mouse = true, description = "Move window with pointer" })
 hl.bind(mod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true, description = "Resize window with pointer" })
 
-hl.bind("CTRL + ALT + L", hl.dsp.exec_cmd("hyprlock"), { description = "Lock session" })
+hl.bind("CTRL + ALT + L", hl.dsp.exec_cmd(helper("cozy-idle", "lock")), { description = "Lock session" })
 hl.bind("F12", hl.dsp.workspace.toggle_special("cozy-terminal"), { description = "Toggle drop-down terminal" })
 hl.bind(mod .. " + F12", hl.dsp.exec_cmd("cozy-mode toggle-game"), { description = "Toggle Game mode" })
 

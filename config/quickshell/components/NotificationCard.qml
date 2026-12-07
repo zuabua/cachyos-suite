@@ -45,7 +45,7 @@ Rectangle {
         + (selected && unavailableReason.length > 0 ? 14 : 0)
     radius: Theme.radiusMedium
     color: (root.selected || cardHover.hovered) && !root.toast
-        ? Theme.surfaceHover : Theme.surface
+        ? Theme.surfaceHover : root.toast ? Theme.surfaceFrostedStrong : Theme.surface
     border.width: 1
     border.color: root.selected ? Theme.accentBorder
         : critical ? Theme.danger : Theme.border
@@ -84,7 +84,7 @@ Rectangle {
             text: String(root.notification.appName || "").length > 0
                 ? root.notification.appName.charAt(0).toUpperCase() : "·"
             color: root.critical ? Theme.danger : Theme.sage
-            font.family: Theme.monoFamily
+            font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSize(13)
             font.weight: Theme.strongWeight
         }
@@ -122,7 +122,7 @@ Rectangle {
                 text: root.age
                 color: Theme.textMuted
                 opacity: 0.72
-                font.family: Theme.monoFamily
+                font.family: Theme.fontFamily
                 font.weight: Theme.bodyWeight
                 font.pixelSize: Theme.fontSize(9)
             }
@@ -161,14 +161,13 @@ Rectangle {
         anchors.top: parent.top
         anchors.topMargin: Theme.spaceSm
         visible: !root.toast
-        text: "×"
+        text: Theme.icon("close")
         color: dismissHover.hovered ? Theme.danger : Theme.textMuted
-        font.family: Theme.monoFamily
-        font.weight: Theme.bodyWeight
         font.pixelSize: Theme.fontSize(13)
 
         Accessible.role: Accessible.Button
         Accessible.name: "Dismiss notification"
+        font.family: Theme.iconFamily
 
         HoverHandler { id: dismissHover }
         TapHandler {

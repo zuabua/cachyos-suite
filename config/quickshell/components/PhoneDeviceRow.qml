@@ -26,11 +26,10 @@ Rectangle {
 
         Text {
             anchors.centerIn: parent
-            text: "TEL"
+            text: Theme.icon("phone")
             color: Theme.accent
-            font.family: Theme.monoFamily
-            font.pixelSize: Theme.fontSize(8)
-            font.weight: Theme.strongWeight
+            font.pixelSize: Theme.fontSize(13)
+            font.family: Theme.iconFamily
         }
     }
 

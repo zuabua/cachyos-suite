@@ -1,11 +1,38 @@
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 
 Item {
     id: root
 
     property bool quiet: false
+    // How many screen shares are running; notifications hide while any is.
+    property int shares: 0
+    property bool sharing: false
+    onSharesChanged: {
+        if (shares === 0) {
+            shareSettle.stop();
+            sharing = false;
+        } else if (!sharing) {
+            shareSettle.restart();
+        }
+    }
+
+    // A screenshot also announces itself as a capture, for an instant.
+    Timer {
+        id: shareSettle
+        interval: 2000
+        onTriggered: root.sharing = root.shares > 0
+    }
+
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) {
+            if (event.name === "screencast")
+                root.shares = Math.max(0, root.shares + (event.data.split(",")[0] === "1" ? 1 : -1));
+        }
+    }
     property bool savedQuiet: false
     property bool loaded: false
     property bool historyLoaded: false

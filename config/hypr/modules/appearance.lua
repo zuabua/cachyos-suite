@@ -13,7 +13,7 @@ if theme_chunk then
   end
 end
 
-local interface_style = { rounding = 0, top_inset = 28 }
+local interface_style = { rounding = 12, top_inset = 40 }
 local style_chunk = loadfile(config_home .. "/cozy/generated/hyprland-style.lua")
 if style_chunk then
   local ok, generated = pcall(style_chunk)
@@ -33,8 +33,9 @@ hl.config({
     layout = "dwindle",
     col = {
       active_border = {
-        colors = { border_theme.active, border_theme.secondary },
-        angle = 45,
+        -- Lit from the top-left corner, fading along the glass edge.
+        colors = { border_theme.active, border_theme.inactive },
+        angle = 50,
       },
       inactive_border = border_theme.inactive,
     },
@@ -48,13 +49,15 @@ hl.config({
       enabled = true,
       range = 18,
       render_power = 3,
-      color = 0x66120f12,
+      color = 0x80000000,
+      color_inactive = 0x40000000,
     },
     blur = {
       enabled = true,
-      size = 5,
-      passes = 2,
-      vibrancy = 0.12,
+      size = 7,
+      passes = 3,
+      vibrancy = 0.2,
+      popups = true,
     },
   },
   animations = { enabled = true },
@@ -65,14 +68,12 @@ hl.config({
   },
 })
 
-hl.curve("overshoot", { type = "bezier", points = { { 0.05, 0.9 }, { 0.1, 1.1 } } })
-hl.curve("softSpring", { type = "bezier", points = { { 0.34, 1.56 }, { 0.64, 1.0 } } })
 hl.curve("expoOut", { type = "bezier", points = { { 0.16, 1.0 }, { 0.3, 1.0 } } })
 hl.curve("smoothInOut", { type = "bezier", points = { { 0.45, 0.05 }, { 0.55, 0.95 } } })
 
-hl.animation({ leaf = "windowsIn", enabled = true, speed = 2, bezier = "overshoot", style = "popin 85%" })
-hl.animation({ leaf = "windowsOut", enabled = true, speed = 1, bezier = "expoOut", style = "popin 90%" })
-hl.animation({ leaf = "windowsMove", enabled = true, speed = 2, bezier = "softSpring" })
+hl.animation({ leaf = "windowsIn", enabled = true, speed = 2, bezier = "expoOut", style = "popin 94%" })
+hl.animation({ leaf = "windowsOut", enabled = true, speed = 1, bezier = "expoOut", style = "popin 96%" })
+hl.animation({ leaf = "windowsMove", enabled = true, speed = 2, bezier = "expoOut" })
 
 hl.animation({ leaf = "fade", enabled = true, speed = 2, bezier = "expoOut" })
 hl.animation({ leaf = "fadeShadow", enabled = true, speed = 2, bezier = "expoOut" })
@@ -81,8 +82,24 @@ hl.animation({ leaf = "fadeDim", enabled = true, speed = 3, bezier = "smoothInOu
 hl.animation({ leaf = "border", enabled = true, speed = 3, bezier = "smoothInOut" })
 
 hl.animation({ leaf = "workspaces", enabled = false })
-hl.animation({ leaf = "specialWorkspace", enabled = true, speed = 2, bezier = "overshoot", style = "slidefadevert -50%" })
+hl.animation({ leaf = "specialWorkspace", enabled = true, speed = 2, bezier = "expoOut", style = "slidefadevert -50%" })
 
 hl.animation({ leaf = "layers", enabled = true, speed = 1, bezier = "expoOut", style = "fade" })
 hl.animation({ leaf = "layersIn", enabled = true, speed = 1, bezier = "expoOut", style = "fade" })
 hl.animation({ leaf = "layersOut", enabled = true, speed = 1, bezier = "expoOut", style = "fade" })
+
+-- The island animates itself out of the clock; a compositor fade would fight it.
+hl.layer_rule({
+  name = "cozy-island-motion",
+  match = { namespace = "cozy-island" },
+  no_anim = true,
+})
+
+-- Frost only the glass itself: the threshold sits above the scrim and shadow.
+hl.layer_rule({
+  name = "cozy-glass",
+  match = { namespace = "cozy-(bar|island|overview|launcher-flat|clipboard-flat|wallpapers-flat|inbox-flat|keybinds-flat|settings-flat)" },
+  blur = true,
+  blur_popups = true,
+  ignore_alpha = 0.6,
+})

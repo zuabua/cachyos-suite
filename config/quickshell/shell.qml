@@ -4,6 +4,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Services.Notifications
 import "components"
 
@@ -23,6 +24,16 @@ ShellRoot {
 
     MediaController {
         id: mediaController
+    }
+
+    SoundController {
+        id: soundController
+        notificationController: notificationController
+        modeController: modeController
+    }
+
+    MorningController {
+        id: morningController
     }
 
     PomodoroController {
@@ -89,7 +100,9 @@ ShellRoot {
     NotificationServer {
         id: notificationService
 
-        property bool quiet: notificationController.quiet
+        // Private messages should not appear in a shared screen.
+        property bool quiet: notificationController.quiet || notificationController.sharing
+        property bool sharing: notificationController.sharing
 
         function toggleQuiet(): void {
             notificationController.toggle();
@@ -111,10 +124,52 @@ ShellRoot {
         }
     }
 
+    TimerController {
+        id: timerController
+    }
+
+    MusicTint {
+        mediaController: mediaController
+        themeController: themeController
+    }
+
+    QtObject {
+        id: ambientSession
+        property bool shown: false
+    }
+
+    IpcHandler {
+        target: "ambient"
+
+        // Not "show": the qs command line would take that word for itself.
+        function open(): void {
+            if (themeController.options.ambient !== false && modeController.mode !== "game")
+                ambientSession.shown = true;
+        }
+        function close(): void { ambientSession.shown = false; }
+    }
+
+    Overview {
+        wallpaperController: wallpaperController
+    }
+
     Variants {
         model: Quickshell.screens
 
-        Wallpaper { controller: wallpaperController }
+        Ambient {
+            session: ambientSession
+            wallpaperController: wallpaperController
+            mediaController: mediaController
+        }
+    }
+
+    Variants {
+        model: Quickshell.screens
+
+        Wallpaper {
+            controller: wallpaperController
+            themeController: themeController
+        }
     }
 
     Variants {
@@ -140,6 +195,9 @@ ShellRoot {
             backupController: backupController
             mediaController: mediaController
             pomodoroController: pomodoroController
+            soundController: soundController
+            morningController: morningController
+            timerController: timerController
             agendaController: agendaController
         }
     }

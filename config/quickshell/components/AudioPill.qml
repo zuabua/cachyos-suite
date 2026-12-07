@@ -13,14 +13,11 @@ StatusPill {
     readonly property bool muted: available && sink.audio.muted
     readonly property int volumePercent: available ? Math.round(sink.audio.volume * 100) : 0
     readonly property bool boosted: available && volumePercent > 100
-    readonly property string levelSymbol: !available ? "?" : muted ? "×"
-        : volumePercent <= 0 ? "○" : volumePercent < 34 ? "◔"
-        : volumePercent < 67 ? "◑" : "●"
     readonly property string levelLabel: !available ? "off" : muted ? "mute"
-        : volumePercent + "%"
+        : String(volumePercent)
 
-    implicitWidth: 78
-    implicitHeight: 28
+    implicitWidth: content.implicitWidth + Theme.spaceSm * 2
+    implicitHeight: 26
     accessibleName: root.available
         ? "Audio, " + root.volumePercent + " percent"
             + (root.muted ? ", muted" : root.boosted ? ", boosted" : "")
@@ -53,37 +50,26 @@ StatusPill {
 
     Row {
         id: content
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.verticalCenter: parent.verticalCenter
-        height: parent.height
-        spacing: Theme.spaceSm
+        anchors.centerIn: parent
+        spacing: 5
 
-        Item {
-            width: 14
-            height: parent.height
-
-            Text {
-                anchors.centerIn: parent
-                text: root.levelSymbol
-                color: root.barTextColor
-                font.family: Theme.monoFamily
-                font.weight: Theme.strongWeight
-                font.pixelSize: Theme.barFontSize(12)
-            }
+        Icon {
+            anchors.verticalCenter: parent.verticalCenter
+            name: !root.available || root.muted ? "mute" : root.volumePercent < 34 ? "volumeLow"
+                : root.volumePercent < 67 ? "volumeMid" : "volume"
+            size: 16
+            color: root.muted ? Theme.danger : root.barTextColor
         }
 
         Text {
-            width: 32
             anchors.verticalCenter: parent.verticalCenter
-            height: parent.height
-            verticalAlignment: Text.AlignVCenter
-            horizontalAlignment: Text.AlignLeft
             text: root.levelLabel
             color: root.barTextColor
-            font.family: Theme.monoFamily
-            font.pixelSize: Theme.barFontSize(10)
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.barFontSize(11)
             font.weight: feedbackPulse.running || root.muted || root.boosted
                 ? Theme.strongWeight : Theme.mediumWeight
+            font.features: ({ "tnum": 1 })
         }
     }
 

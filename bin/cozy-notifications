@@ -10,7 +10,7 @@ readonly LOCK_FILE="${STATE_DIR}/notifications.lock"
 ensure_state() {
   mkdir -p -- "${STATE_DIR}"
   if [[ ! -s "${STATE_FILE}" ]] || ! jq -e 'type == "object"' "${STATE_FILE}" >/dev/null 2>&1; then
-    printf '{"version":2,"quiet":false,"history":[],"settings":{"max_history":80,"retention_days":7}}\n' > "${STATE_FILE}"
+    printf '{"version":2,"quiet":false,"history":[],"settings":{"max_history":80,"retention_days":7,"sounds":true,"sound_volume":70}}\n' > "${STATE_FILE}"
     return
   fi
   local normalized
@@ -21,6 +21,8 @@ ensure_state() {
     | .settings = (if (.settings | type) == "object" then .settings else {} end)
     | .settings.max_history = (.settings.max_history // 80)
     | .settings.retention_days = (.settings.retention_days // 7)
+    | .settings.sounds = (.settings.sounds != false)
+    | .settings.sound_volume = (.settings.sound_volume // 70)
   ' "${STATE_FILE}")"
   write_state "${normalized}"
 }
@@ -60,7 +62,9 @@ replace_history() {
 }
 
 configure_history() {
-  local max_history retention_days state
+  local max_history retention_days sounds sound_volume state
+  sound_volume="$(jq -r '.settings.sound_volume // 70' "${STATE_FILE}")"
+  sounds="$(jq -r '.settings.sounds != false' "${STATE_FILE}")"
   max_history="$(jq -r '.settings.max_history' "${STATE_FILE}")"
   retention_days="$(jq -r '.settings.retention_days' "${STATE_FILE}")"
   shift
@@ -68,6 +72,14 @@ configure_history() {
     case "$1" in
       --max-history) max_history="${2:-}"; shift ;;
       --retention-days) retention_days="${2:-}"; shift ;;
+      --sound-volume) sound_volume="${2:-}"; shift ;;
+      --sounds)
+        case "${2:-}" in
+          on) sounds=true ;;
+          off) sounds=false ;;
+          *) printf 'Sounds must be on or off.\n' >&2; exit 2 ;;
+        esac
+        shift ;;
       *) printf 'Unknown notification setting: %s\n' "$1" >&2; exit 2 ;;
     esac
     shift
@@ -78,8 +90,14 @@ configure_history() {
   [[ "${retention_days}" =~ ^[0-9]+$ && "${retention_days}" -ge 1 && "${retention_days}" -le 365 ]] || {
     printf 'Retention must be between 1 and 365 days.\n' >&2; exit 2;
   }
-  state="$(jq --argjson maximum "${max_history}" --argjson days "${retention_days}" '
-    .settings.max_history = $maximum
+  [[ "${sound_volume}" =~ ^[0-9]+$ && "${sound_volume}" -le 100 ]] || {
+    printf 'Sound volume must be between 0 and 100.\n' >&2; exit 2;
+  }
+  state="$(jq --argjson volume "${sound_volume}" --argjson maximum "${max_history}" --argjson days "${retention_days}" \
+    --argjson sounds "${sounds}" '
+    .settings.sounds = $sounds
+    | .settings.sound_volume = $volume
+    | .settings.max_history = $maximum
     | .settings.retention_days = $days
     | .history = .history[:$maximum]
   ' "${STATE_FILE}")"
@@ -127,10 +145,10 @@ case "${1:-}" in
     configure_history "$@"
     ;;
   -h|--help)
-    printf 'Usage: cozy-notifications <get|set on|set off|toggle|status|configure [--max-history N] [--retention-days N]|history get|history replace JSON|history clear>\n'
+    printf 'Usage: cozy-notifications <get|set on|set off|toggle|status|configure [--max-history N] [--retention-days N] [--sounds on|off] [--sound-volume 0-100]|history get|history replace JSON|history clear>\n'
     ;;
   *)
-    printf 'Usage: cozy-notifications <get|set on|set off|toggle|status|configure [--max-history N] [--retention-days N]|history get|history replace JSON|history clear>\n' >&2
+    printf 'Usage: cozy-notifications <get|set on|set off|toggle|status|configure [--max-history N] [--retention-days N] [--sounds on|off] [--sound-volume 0-100]|history get|history replace JSON|history clear>\n' >&2
     exit 2
     ;;
 esac

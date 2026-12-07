@@ -538,7 +538,7 @@ SettingsPage {
                     anchors.verticalCenter: parent.verticalCenter
                     text: Math.round(Number(root.controller.progress.percentDone || 0) * 100) + "%"
                     color: Theme.accent
-                    font.family: Theme.monoFamily
+                    font.family: Theme.fontFamily
                     font.weight: Theme.strongWeight
                     font.pixelSize: Theme.fontSize(9)
                 }
@@ -571,7 +571,7 @@ SettingsPage {
                                 + " min remaining" : "")
                     : "Preparing encrypted " + String(root.controller.progress.operation || "operation") + "…"
                 color: Theme.textMuted
-                font.family: Theme.monoFamily
+                font.family: Theme.fontFamily
                 font.weight: Theme.bodyWeight
                 font.pixelSize: Theme.fontSize(8)
                 wrapMode: Text.Wrap
@@ -677,7 +677,7 @@ SettingsPage {
                             ? " · unreferenced chunks will be pruned" : " · nothing will be deleted")
                 color: root.retentionRemoveCount() > 0
                     ? Theme.warning : Theme.sage
-                font.family: Theme.monoFamily
+                font.family: Theme.fontFamily
                 font.weight: Theme.strongWeight
                 font.pixelSize: Theme.fontSize(9)
                 wrapMode: Text.Wrap
@@ -722,7 +722,7 @@ SettingsPage {
                                     text: String(modelData.time || "Unknown time")
                                         + " · " + String(modelData.shortId || "snapshot")
                                     color: Theme.text
-                                    font.family: Theme.monoFamily
+                                    font.family: Theme.fontFamily
                                     font.weight: Theme.bodyWeight
                                     font.pixelSize: Theme.fontSize(8)
                                     elide: Text.ElideRight
@@ -819,7 +819,7 @@ SettingsPage {
                         Text {
                             text: "Snapshot " + String(modelData.shortId || modelData.id.slice(0, 8))
                             color: Theme.textMuted
-                            font.family: Theme.monoFamily
+                            font.family: Theme.fontFamily
                             font.weight: Theme.bodyWeight
                             font.pixelSize: Theme.fontSize(8)
                         }
@@ -929,7 +929,7 @@ SettingsPage {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: modelData.type === "dir" ? "▸" : modelData.type === "symlink" ? "↗" : "·"
                                     color: chosen ? Theme.accent : Theme.textMuted
-                                    font.family: Theme.monoFamily
+                                    font.family: Theme.fontFamily
                                     font.weight: Theme.strongWeight
                                     font.pixelSize: Theme.fontSize(10)
                                 }
@@ -941,7 +941,7 @@ SettingsPage {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: modelData.path
                                     color: Theme.text
-                                    font.family: Theme.monoFamily
+                                    font.family: Theme.fontFamily
                                     font.weight: Theme.bodyWeight
                                     font.pixelSize: Theme.fontSize(9)
                                     elide: Text.ElideMiddle
@@ -1141,7 +1141,7 @@ SettingsPage {
                                 text: Math.round(Number(
                                     root.controller.progress.percentDone || 0) * 100) + "%"
                                 color: Theme.accent
-                                font.family: Theme.monoFamily
+                                font.family: Theme.fontFamily
                                 font.weight: Theme.strongWeight
                                 font.pixelSize: Theme.fontSize(8)
                             }
@@ -1160,7 +1160,7 @@ SettingsPage {
                                             + " min remaining" : "")
                                 : "Preparing the private restore staging area…"
                             color: Theme.textMuted
-                            font.family: Theme.monoFamily
+                            font.family: Theme.fontFamily
                             font.weight: Theme.bodyWeight
                             font.pixelSize: Theme.fontSize(8)
                             elide: Text.ElideRight

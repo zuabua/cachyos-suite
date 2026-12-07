@@ -15,7 +15,7 @@ Item {
 
     visible: shown && available
     implicitWidth: available ? batteryRow.implicitWidth + Theme.spaceSm * 2 : 0
-    implicitHeight: 28
+    implicitHeight: 26
 
     Behavior on implicitWidth {
         NumberAnimation { duration: Theme.animationNormal; easing.type: Easing.OutCubic }
@@ -54,7 +54,7 @@ Item {
                     width: Math.max(2, Math.round(12 * root.percentage / 100))
                     height: 6
                     radius: 2
-                    color: root.barTextColor
+                    color: root.low && !root.charging ? Theme.danger : root.barTextColor
                 }
 
                 Text {
@@ -82,8 +82,8 @@ Item {
             verticalAlignment: Text.AlignVCenter
             text: root.percentage + "%"
             color: root.barTextColor
-            font.family: Theme.monoFamily
-            font.pixelSize: Theme.barFontSize(10)
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.barFontSize(11)
             font.weight: Theme.mediumWeight
         }
 
@@ -96,7 +96,7 @@ Item {
             text: "· " + root.controller.estimateLabel
             color: root.barTextColor
             opacity: 0.82
-            font.family: Theme.monoFamily
+            font.family: Theme.fontFamily
             font.weight: Theme.bodyWeight
             font.pixelSize: Theme.barFontSize(9)
         }

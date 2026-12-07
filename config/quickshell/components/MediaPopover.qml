@@ -133,7 +133,7 @@ PopupWindow {
     anchor.item: anchorItem
     anchor.edges: Edges.Bottom | Edges.Right
     anchor.gravity: Edges.Bottom | Edges.Left
-    anchor.margins.top: Theme.spaceXl + 6
+    anchor.margins.bottom: -Theme.popoverGap
     implicitWidth: 354
     implicitHeight: Math.max(326, mediaContent.implicitHeight + Theme.spaceLg * 2)
     color: "transparent"
@@ -232,9 +232,10 @@ PopupWindow {
 
                     Text {
                         anchors.centerIn: parent
-                        text: "♪"
+                        text: Theme.icon("music")
                         color: Theme.sage
                         font.pixelSize: Theme.fontSize(34)
+                        font.family: Theme.iconFamily
                     }
 
                     Image {
@@ -258,7 +259,7 @@ PopupWindow {
                         text: root.player ? root.player.identity : "No player"
                         color: Theme.accent
                         elide: Text.ElideRight
-                        font.family: Theme.monoFamily
+                        font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSize(9)
                         font.weight: Theme.strongWeight
                     }
@@ -309,24 +310,22 @@ PopupWindow {
                     radius: Theme.radiusSmall
                     color: previousHover.hovered ? Theme.surfaceHover : "transparent"
                     opacity: root.player && root.player.canGoPrevious ? 1 : 0.35
-                    Text { anchors.centerIn: parent; text: "◀│"; color: Theme.text; font.pixelSize: Theme.fontSize(14) }
+                    Text { anchors.centerIn: parent; text: Theme.icon("previous"); color: Theme.text; font.family: Theme.iconFamily; font.pixelSize: Theme.fontSize(18) }
                     HoverHandler { id: previousHover }
                     TapHandler { enabled: root.player && root.player.canGoPrevious; onTapped: root.controller.previous() }
                 }
 
                 Rectangle {
-                    width: 48; height: 42
-                    radius: Theme.radiusMedium
-                    color: Theme.accentSoft
-                    border.width: 1
-                    border.color: Theme.accentBorder
+                    width: 44; height: 44
+                    radius: 22
+                    color: Theme.accent
                     opacity: root.player && root.player.canTogglePlaying ? 1 : 0.45
                     Text {
                         anchors.centerIn: parent
-                        text: root.player && root.player.isPlaying ? "Ⅱ" : "▶"
-                        color: Theme.accent
-                        font.family: Theme.monoFamily
-                        font.pixelSize: Theme.fontSize(root.player && root.player.isPlaying ? 15 : 13)
+                        text: Theme.icon(root.player && root.player.isPlaying ? "pause" : "play")
+                        color: Theme.background
+                        font.family: Theme.iconFamily
+                        font.pixelSize: Theme.fontSize(20)
                         font.weight: Theme.headingWeight
                     }
                     TapHandler { enabled: root.player !== null; onTapped: root.controller.togglePlaying() }
@@ -337,7 +336,7 @@ PopupWindow {
                     radius: Theme.radiusSmall
                     color: nextHover.hovered ? Theme.surfaceHover : "transparent"
                     opacity: root.player && root.player.canGoNext ? 1 : 0.35
-                    Text { anchors.centerIn: parent; text: "│▶"; color: Theme.text; font.pixelSize: Theme.fontSize(14) }
+                    Text { anchors.centerIn: parent; text: Theme.icon("next"); color: Theme.text; font.family: Theme.iconFamily; font.pixelSize: Theme.fontSize(18) }
                     HoverHandler { id: nextHover }
                     TapHandler { enabled: root.player && root.player.canGoNext; onTapped: root.controller.next() }
                 }
@@ -400,7 +399,7 @@ PopupWindow {
                         anchors.left: parent.left
                         text: root.formatTime(root.displayedPosition)
                         color: Theme.textMuted
-                        font.family: Theme.monoFamily
+                        font.family: Theme.fontFamily
                         font.weight: Theme.bodyWeight
                         font.pixelSize: Theme.fontSize(9)
                     }
@@ -408,7 +407,7 @@ PopupWindow {
                         anchors.right: parent.right
                         text: root.formatTime(root.trackDuration)
                         color: Theme.textMuted
-                        font.family: Theme.monoFamily
+                        font.family: Theme.fontFamily
                         font.weight: Theme.bodyWeight
                         font.pixelSize: Theme.fontSize(9)
                     }
@@ -428,7 +427,7 @@ PopupWindow {
                         horizontalAlignment: Text.AlignRight
                         text: root.player ? Math.round(root.player.volume * 100) + "%" : "--"
                         color: Theme.textMuted
-                        font.family: Theme.monoFamily
+                        font.family: Theme.fontFamily
                         font.weight: Theme.bodyWeight
                         font.pixelSize: Theme.fontSize(9)
                     }

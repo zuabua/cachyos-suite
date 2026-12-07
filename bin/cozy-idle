@@ -138,6 +138,37 @@ generate_config() {
   mv -- "${temporary}" "${GENERATED_CONFIG}"
 }
 
+# A microphone that something is really listening to: a call or a recording.
+# Level meters and visualizers listen to "monitor" sources and do not count.
+in_a_call() {
+  command -v pactl >/dev/null || return 1
+  local monitors
+  monitors="$(pactl -f json list sources 2>/dev/null \
+    | jq -c '[.[] | select(.monitor_source != "" and .monitor_source != null) | .index]' 2>/dev/null)" || return 1
+  pactl -f json list source-outputs 2>/dev/null \
+    | jq -e --argjson monitors "${monitors:-[]}" \
+      'any(.[]; .corked == false and (.source as $source | $monitors | index($source) | not))' \
+      >/dev/null 2>&1
+}
+
+# A browser download that was still growing during the last minute.
+downloading() {
+  local directory
+  directory="$(xdg-user-dir DOWNLOAD 2>/dev/null || true)"
+  [[ -d "${directory}" && "${directory}" != "${HOME}" ]] || return 1
+  [[ -n "$(find "${directory}" -maxdepth 1 \( -name '*.part' -o -name '*.crdownload' \) \
+    -mmin -1 -print -quit 2>/dev/null)" ]]
+}
+
+shell_call() {
+  "$(dirname -- "${SCRIPT_PATH}")/cozy-ipc" shell "$@" >/dev/null 2>&1 || true
+}
+
+ambient_enabled() {
+  jq -e '.options.ambient != false' "${CONFIG_ROOT:-${XDG_CONFIG_HOME:-${HOME}/.config}}/cozy/theme.json" \
+    >/dev/null 2>&1
+}
+
 current_mode() {
   if [[ -r "${MODE_STATE}" ]]; then
     jq -r '.mode // "cozy"' "${MODE_STATE}" 2>/dev/null || printf '%s\n' cozy
@@ -173,20 +204,25 @@ case "${1:-}" in
     printf '%s\n' "${GENERATED_CONFIG}"
     ;;
   allow-idle)
-    [[ "$(current_mode)" != game ]]
+    [[ "$(current_mode)" != game ]] && ! in_a_call && ! downloading
     ;;
   lock)
     if pgrep -x hyprlock >/dev/null 2>&1; then
       exit 0
     fi
     log_event 'lock requested'
-    exec hyprlock
+    shell_call ambient close
+    hyprlock || exit
+    # The first unlock of the day gets a greeting from the clock.
+    shell_call morning check
     ;;
   dim)
     brightnessctl -s set 20% >/dev/null 2>&1 || true
+    ! ambient_enabled || shell_call ambient open
     ;;
   restore-brightness)
     brightnessctl -r >/dev/null 2>&1 || true
+    shell_call ambient close
     ;;
   dpms)
     case "${2:-}" in

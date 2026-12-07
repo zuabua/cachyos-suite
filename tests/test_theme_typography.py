@@ -75,10 +75,9 @@ class ThemeTypographyTests(unittest.TestCase):
         )
         self.assertEqual(checked.returncode, 0, checked.stderr)
         self.assertIn(f"RadiusLarge={tokens['radiusLarge']}", sddm)
-        self.assertIn("Angular=true", sddm)
         self.assertRegex(
             sddm,
-            rf"(?m)^Surface=#{tokens['surfaceAlpha']}[0-9a-f]{{6}}$",
+            r"(?m)^Surface=#ff[0-9a-f]{6}$",
         )
 
     def test_authentication_screens_consume_generated_style_geometry(self) -> None:
@@ -88,13 +87,12 @@ class ThemeTypographyTests(unittest.TestCase):
         greeter = (PROJECT_ROOT / "config" / "sddm" / "cozy" / "Main.qml").read_text(
             encoding="utf-8"
         )
-        for token in ("cozyRadiusLarge", "cozyRadiusMedium", "cozyLockSurface"):
+        for token in ("cozyFont", "cozyBorderWidth", "cozyLockSurface"):
             self.assertIn(token, lockscreen)
         self.assertIn("path = screenshot", lockscreen)
         self.assertIn("immediate_render = false", lockscreen)
-        self.assertIn("no_fade_out = true", lockscreen)
         self.assertIn("screencopy_mode = 1", lockscreen)
-        for token in ("config.RadiusLarge", "config.RadiusMedium", "config.Angular"):
+        for token in ("config.RadiusLarge", "config.RadiusMedium", "background.jpg"):
             self.assertIn(token, greeter)
         self.assertIn("sessionModel.lastIndex", greeter)
         self.assertNotIn("QQC2.ComboBox", greeter)

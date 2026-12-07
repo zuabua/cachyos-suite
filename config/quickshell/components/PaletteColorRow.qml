@@ -93,7 +93,7 @@ Rectangle {
             color: root.validHex(text) ? Theme.textMuted : Theme.danger
             selectionColor: Theme.accent
             selectedTextColor: Theme.background
-            font.family: Theme.monoFamily
+            font.family: Theme.fontFamily
             font.weight: Theme.bodyWeight
             font.pixelSize: Theme.fontSize(10)
             maximumLength: 7
@@ -138,7 +138,7 @@ Rectangle {
             anchors.centerIn: parent
             text: "↺"
             color: Theme.textMuted
-            font.family: Theme.monoFamily
+            font.family: Theme.fontFamily
             font.weight: Theme.bodyWeight
             font.pixelSize: Theme.fontSize(13)
         }

@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import "../theme"
@@ -9,6 +10,7 @@ PanelWindow {
 
     required property var targetScreen
     required property var controller
+    required property var timers
     property string query: ""
     property int selectedIndex: 0
     property string activeMode: "all"
@@ -19,7 +21,7 @@ PanelWindow {
     property string processError: ""
     property bool launchDismissed: false
     readonly property int resultLimit: 7
-    readonly property var modes: ["all", "apps", "scenes", "settings", "files", "actions"]
+    readonly property var modes: ["all", "windows", "apps", "scenes", "settings", "files", "actions"]
     readonly property var settingsEntries: [
         { "page": "overview", "title": "Cozy Settings", "detail": "Desktop overview", "keywords": "home control panel" },
         { "page": "appearance", "title": "Appearance Settings", "detail": "Themes, wallpaper and atmosphere", "keywords": "color blur palette" },
@@ -206,6 +208,25 @@ PanelWindow {
                 }
             });
         }
+        if (root.activeMode === "windows" || root.activeMode === "all" && needle.length > 0) {
+            Hyprland.toplevels.values.forEach(function(window, index) {
+                if (window.workspace === null)
+                    return;
+                const appId = window.wayland ? String(window.wayland.appId || "") : "";
+                const entry = appId.length > 0 ? DesktopEntries.heuristicLookup(appId) : null;
+                const name = entry ? entry.name : appId;
+                const score = root.genericScore({ "title": name, "detail": window.title || "",
+                    "keywords": appId }, needle);
+                if (needle.length === 0 || score < 10000)
+                    values.push({ "kind": "window", "title": window.title || name,
+                        "detail": name + " · " + (window.workspace.id > 0
+                            ? "Workspace " + window.workspace.id : "Drop-down"),
+                        "icon": entry && entry.icon ? entry.icon : appId, "hint": "switch to",
+                        "address": window.address,
+                        // Going back to an open window beats opening another one.
+                        "score": needle.length > 0 ? score - 12 : index });
+            });
+        }
         if ((needle.length > 0 || root.activeMode !== "all")
                 && (root.activeMode === "all" || root.activeMode === "settings")) {
             root.settingsEntries.forEach(function(entry) {
@@ -232,7 +253,7 @@ PanelWindow {
                 if (needle.length === 0 || score < 10000)
                     values.push({ "kind": "file", "title": file.name, "detail": entry.detail,
                         "icon": "text-x-generic-symbolic", "hint": "recent", "uri": file.uri,
-                        "score": needle.length > 0 ? score + 3 : 8 + index * 0.2 });
+                        "score": needle.length > 0 ? score + 3 : root.activeMode === "all" ? 11.9 + index * 0.005 : index });
             });
         }
         if (root.activeMode === "scenes" || root.activeMode === "all" && needle.length > 0) {
@@ -242,7 +263,7 @@ PanelWindow {
                 if (needle.length === 0 || score < 10000)
                     values.push({ "kind": "scene", "title": scene.name, "detail": scene.summary,
                         "icon": "view-grid-symbolic", "hint": "scene", "detached": true,
-                        "sceneId": scene.id, "score": score - 3 });
+                        "sceneId": scene.id, "shape": scene.shape || [], "score": score - 3 });
             });
             const deleting = root.query.match(/^\s*delete scene(?:\s+(.*))?$/i);
             if (deleting) {
@@ -289,6 +310,20 @@ PanelWindow {
                 "icon": "accessories-calculator-symbolic", "hint": "copy",
                 "value": calculation.result, "score": -20 });
         }
+        const timer = root.timers.parse(root.query);
+        if (timer !== null && (root.activeMode === "all" || root.activeMode === "actions"))
+            values.push({ "kind": "timer", "title": "Start a " + root.timers.describe(timer.seconds) + " timer",
+                "detail": (timer.label === "Timer" ? "" : timer.label + " · ") + "counts down in the clock",
+                "icon": "alarm-symbolic", "hint": "start", "timer": timer, "score": -30 });
+        if (needle.length > 0 && root.timers.timers.length > 0) {
+            root.timers.timers.forEach(function(running) {
+                if ("timer".startsWith(needle) || root.normalizeText(running.label).startsWith(needle))
+                    values.push({ "kind": "timer-cancel", "title": "Cancel the " + running.label.toLowerCase()
+                        + (running.label === "Timer" ? "" : " timer"),
+                        "detail": root.timers.clock(root.timers.remaining(running)) + " left",
+                        "icon": "alarm-symbolic", "hint": "cancel", "timerId": running.id, "score": -25 });
+            });
+        }
         values.sort(function(left, right) {
             if (left.score !== right.score)
                 return left.score - right.score;
@@ -309,6 +344,21 @@ PanelWindow {
             root.query = result.prompt;
             searchInput.forceActiveFocus();
             searchInput.cursorPosition = searchInput.text.length;
+            return;
+        }
+        if (result.kind === "timer" || result.kind === "timer-cancel") {
+            if (result.kind === "timer")
+                root.timers.start(result.timer.label, result.timer.seconds);
+            else
+                root.timers.cancel(result.timerId);
+            root.close();
+            return;
+        }
+        if (result.kind === "window") {
+            root.close();
+            Qt.callLater(function() {
+                Hyprland.dispatch('hl.dsp.focus({ window = "address:0x' + result.address + '" })');
+            });
             return;
         }
         if (result.kind === "scene-delete") {
@@ -403,7 +453,7 @@ PanelWindow {
         right: true
     }
     exclusiveZone: 0
-    color: "#720d0b0c"
+    color: Theme.scrim
     visible: false
     WlrLayershell.namespace: "cozy-launcher-flat"
     WlrLayershell.layer: WlrLayer.Overlay
@@ -443,46 +493,34 @@ PanelWindow {
         id: drawer
         shown: root.visible
         anchors.horizontalCenter: parent.horizontalCenter
-        y: Math.round(parent.height * 0.19)
-        width: 596
-        height: Math.max(212, Math.min(610, parent.height - y - 64,
-            resultsColumn.height + launchFeedback.height + 158))
+        y: Math.round(parent.height * 0.18)
+        width: Math.min(740, parent.width - 48)
+        height: 66 + 46 + Math.max(96, resultsColumn.height
+            + (launchFeedback.visible ? launchFeedback.height + Theme.spaceSm : 0)) + Theme.spaceSm * 2
         radius: Theme.radiusLarge
 
-        Behavior on height {
-            NumberAnimation { duration: Theme.animationNormal; easing.type: Easing.OutCubic }
-        }
-        Column {
-            anchors.fill: parent
-            anchors.margins: Theme.spaceXl
-            spacing: Theme.spaceMd
+        Item {
+            id: searchRow
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 66
 
-            Rectangle {
-                width: parent.width
-                height: 54
-                radius: Theme.radiusMedium
-                color: Theme.surface
-                border.width: 1
-                border.color: searchInput.activeFocus ? Theme.accentBorder : Theme.border
-
-                Text {
-                    id: searchMark
-                    anchors.left: parent.left
-                    anchors.leftMargin: Theme.spaceLg
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "⌕"
-                    color: Theme.sage
-                    font.family: Theme.monoFamily
-                    font.weight: Theme.bodyWeight
-                    font.pixelSize: Theme.fontSize(18)
-                }
+            Icon {
+                id: searchMark
+                anchors.left: parent.left
+                anchors.leftMargin: Theme.spaceXl
+                anchors.verticalCenter: parent.verticalCenter
+                name: "search"
+                size: 19
+                color: Theme.accent
+            }
 
                 TextInput {
                     id: searchInput
                     anchors.left: searchMark.right
                     anchors.leftMargin: Theme.spaceMd
                     anchors.right: parent.right
-                    anchors.rightMargin: Theme.spaceLg
+                    anchors.rightMargin: Theme.spaceXl
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.query
                     color: Theme.text
@@ -490,7 +528,7 @@ PanelWindow {
                     selectedTextColor: Theme.background
                     font.family: Theme.fontFamily
                     font.weight: Theme.bodyWeight
-                    font.pixelSize: Theme.fontSize(16)
+                    font.pixelSize: Theme.fontSize(20)
                     onTextChanged: {
                         root.query = text;
                         root.selectedIndex = 0;
@@ -511,6 +549,14 @@ PanelWindow {
                         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                             root.launchSelected();
                             event.accepted = true;
+                        } else if ((event.modifiers & Qt.ControlModifier)
+                                && event.key >= Qt.Key_1 && event.key < Qt.Key_1 + root.resultLimit) {
+                            const picked = event.key - Qt.Key_1;
+                            if (picked < root.results.length) {
+                                root.selectedIndex = picked;
+                                root.launchSelected();
+                            }
+                            event.accepted = true;
                         } else if (event.key === Qt.Key_Delete && searchInput.selectedText.length === 0
                                 && searchInput.cursorPosition === searchInput.text.length) {
                             event.accepted = root.deleteSelectedScene();
@@ -525,51 +571,28 @@ PanelWindow {
                     anchors.left: searchInput.left
                     anchors.verticalCenter: parent.verticalCenter
                     visible: searchInput.text.length === 0
-                    text: "Find something…"
+                    text: "Open, run, or calculate"
                     color: Theme.textMuted
-                    opacity: 0.62
+                    opacity: 0.6
                     font.family: Theme.fontFamily
                     font.weight: Theme.bodyWeight
-                    font.pixelSize: Theme.fontSize(16)
+                    font.pixelSize: Theme.fontSize(20)
                 }
+
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 1
+                color: Theme.border
             }
+        }
 
-            Row {
-                spacing: Theme.spaceSm
-
-                Repeater {
-                    model: root.modes
-
-                    Rectangle {
-                        required property int index
-                        required property string modelData
-                        width: modeText.implicitWidth + Theme.spaceLg
-                        height: 26
-                        radius: Math.min(height / 2, Theme.radiusSmall)
-                        color: root.activeMode === modelData ? Theme.accentSoft : "transparent"
-                        border.width: 1
-                        border.color: root.activeMode === modelData ? Theme.accentBorder : Theme.border
-
-                        Text {
-                            id: modeText
-                            anchors.centerIn: parent
-                            text: modelData
-                            color: root.activeMode === modelData ? Theme.accent : Theme.textMuted
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.fontSize(10)
-                            font.weight: Theme.strongWeight
-                        }
-
-                        TapHandler {
-                            onTapped: {
-                                root.activeMode = modelData;
-                                root.selectedIndex = 0;
-                                searchInput.forceActiveFocus();
-                            }
-                        }
-                    }
-                }
-            }
+        Column {
+            anchors.top: searchRow.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.margins: Theme.spaceSm
+            spacing: Theme.spaceSm
 
             Rectangle {
                 id: launchFeedback
@@ -617,7 +640,7 @@ PanelWindow {
             Column {
                 id: resultsColumn
                 width: parent.width
-                spacing: Theme.spaceXs
+                spacing: 2
 
                 Repeater {
                     model: root.results
@@ -632,6 +655,8 @@ PanelWindow {
                             : modelData && modelData.detail ? String(modelData.detail) : ""
                         hint: modelData && modelData.hint ? String(modelData.hint) : ""
                         selected: index === root.selectedIndex
+                        position: index + 1
+                        shape: modelData && modelData.kind === "scene" ? modelData.shape : []
                         onHighlighted: root.selectedIndex = index
                         onActivated: root.activate(modelData)
                     }
@@ -650,21 +675,75 @@ PanelWindow {
             }
         }
 
-        Text {
+        Item {
+            anchors.left: parent.left
             anchors.right: parent.right
-            anchors.rightMargin: Theme.spaceXl
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: Theme.spaceMd
-            text: root.launchBusy ? "opening…"
-                : root.launchError.length > 0 ? "↵ retry   ↑↓ choose another   esc close"
-                : root.selectedResult && root.selectedResult.kind === "scene"
-                    ? "↑↓ move   tab category   ↵ open   del delete   esc close"
-                : "↑↓ move   tab category   ↵ open   esc close"
-            color: Theme.textMuted
-            opacity: 0.66
-            font.family: Theme.monoFamily
-            font.weight: Theme.bodyWeight
-            font.pixelSize: Theme.fontSize(9)
+            height: 46
+
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: Theme.border
+            }
+
+            Row {
+                anchors.left: parent.left
+                anchors.leftMargin: Theme.spaceMd
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 2
+
+                Repeater {
+                    model: root.modes
+
+                    Rectangle {
+                        required property int index
+                        required property string modelData
+                        width: modeText.implicitWidth + Theme.spaceLg
+                        height: 26
+                        radius: Math.min(height / 2, Theme.radiusSmall)
+                        color: root.activeMode === modelData ? Theme.accentSoft : "transparent"
+
+                        Text {
+                            id: modeText
+                            anchors.centerIn: parent
+                            text: modelData.charAt(0).toUpperCase() + modelData.slice(1)
+                            color: root.activeMode === modelData ? Theme.accent : Theme.textMuted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontSize(11)
+                            font.weight: Theme.mediumWeight
+                        }
+
+                        TapHandler {
+                            onTapped: {
+                                root.activeMode = modelData;
+                                root.selectedIndex = 0;
+                                searchInput.forceActiveFocus();
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row {
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.spaceLg
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.spaceMd
+
+                KeyCap { key: "Tab"; label: "filter" }
+                KeyCap {
+                    visible: root.selectedResult !== null && root.selectedResult !== undefined
+                        && root.selectedResult.kind === "scene"
+                    key: "Del"
+                    label: "delete"
+                }
+                KeyCap {
+                    key: "↵"
+                    label: root.launchBusy ? "opening…" : root.launchError.length > 0 ? "retry" : "open"
+                    bright: true
+                }
+            }
         }
     }
 

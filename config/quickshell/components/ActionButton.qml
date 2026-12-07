@@ -18,7 +18,7 @@ Rectangle {
     color: selected ? Theme.accentSoft
         : buttonHover.hovered || activeFocus ? Theme.surfaceHover : Theme.surface
     border.width: activeFocus ? 2 : 1
-    border.color: selected || activeFocus ? Theme.accentBorder : Theme.border
+    border.color: selected || activeFocus ? Theme.accentBorder : "transparent"
     opacity: available ? 1 : 0.45
     activeFocusOnTab: available
 

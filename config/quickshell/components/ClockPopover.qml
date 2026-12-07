@@ -82,7 +82,7 @@ PopupWindow {
     anchor.item: anchorItem
     anchor.edges: Edges.Bottom
     anchor.gravity: Edges.Bottom
-    anchor.margins.top: Theme.spaceXl + 6
+    anchor.margins.bottom: -Theme.popoverGap
     implicitWidth: 382
     implicitHeight: clockContent.implicitHeight + Theme.spaceLg * 2
     color: "transparent"
@@ -223,7 +223,7 @@ PopupWindow {
                             verticalAlignment: Text.AlignVCenter
                             text: modelData
                             color: Theme.textMuted
-                            font.family: Theme.monoFamily
+                            font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSize(10)
                             font.weight: Theme.strongWeight
                         }
@@ -242,7 +242,7 @@ PopupWindow {
 
                             width: 44
                             height: 32
-                            radius: Theme.radiusSmall
+                            radius: height / 2
                             color: selected ? Theme.accent
                                 : dayHover.hovered && dayNumber > 0 ? Theme.surfaceHover : "transparent"
                             border.width: today && !selected ? 1 : 0
@@ -252,7 +252,7 @@ PopupWindow {
                                 anchors.centerIn: parent
                                 text: dayCell.dayNumber > 0 ? dayCell.dayNumber : ""
                                 color: dayCell.selected ? Theme.background : Theme.text
-                                font.family: Theme.monoFamily
+                                font.family: Theme.fontFamily
                                 font.pixelSize: Theme.fontSize(11)
                                 font.weight: dayCell.today || dayCell.selected ? Theme.strongWeight : Theme.bodyWeight
                             }
@@ -335,7 +335,7 @@ PopupWindow {
                                 text: "Use cozy calendar configure <file-or-folder>"
                                 color: Theme.textMuted
                                 opacity: 0.65
-                                font.family: Theme.monoFamily
+                                font.family: Theme.fontFamily
                                 font.weight: Theme.bodyWeight
                                 font.pixelSize: Theme.fontSize(9)
                                 elide: Text.ElideMiddle
@@ -416,7 +416,7 @@ PopupWindow {
                                             width: 54
                                             text: eventRow.modelData.time || "All day"
                                             color: Theme.textMuted
-                                            font.family: Theme.monoFamily
+                                            font.family: Theme.fontFamily
                                             font.weight: Theme.bodyWeight
                                             font.pixelSize: Theme.fontSize(10)
                                         }
@@ -498,7 +498,7 @@ PopupWindow {
                                         ? (root.selectedAgendaEvent.time + " · " + root.selectedAgendaEvent.calendar)
                                         : ""
                                     color: Theme.textMuted
-                                    font.family: Theme.monoFamily
+                                    font.family: Theme.fontFamily
                                     font.weight: Theme.bodyWeight
                                     font.pixelSize: Theme.fontSize(9)
                                     elide: Text.ElideRight
@@ -584,7 +584,7 @@ PopupWindow {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: root.pomodoroController.completedWorkSessions + " done"
                                 color: Theme.textMuted
-                                font.family: Theme.monoFamily
+                                font.family: Theme.fontFamily
                                 font.weight: Theme.bodyWeight
                                 font.pixelSize: Theme.fontSize(9)
                             }
@@ -603,7 +603,7 @@ PopupWindow {
                                 Text {
                                     text: root.formatTimer(root.pomodoroController.remainingSeconds)
                                     color: Theme.text
-                                    font.family: Theme.monoFamily
+                                    font.family: Theme.fontFamily
                                     font.pixelSize: Theme.fontSize(29)
                                     font.weight: Theme.strongWeight
                                 }
@@ -636,7 +636,7 @@ PopupWindow {
                                         anchors.centerIn: parent
                                         text: root.pomodoroController.running ? "Ⅱ" : "▶"
                                         color: Theme.background
-                                        font.family: Theme.monoFamily
+                                        font.family: Theme.fontFamily
                                         font.pixelSize: Theme.fontSize(14)
                                         font.weight: Theme.strongWeight
                                     }
@@ -660,7 +660,7 @@ PopupWindow {
                                         anchors.centerIn: parent
                                         text: "↺"
                                         color: Theme.textMuted
-                                        font.family: Theme.monoFamily
+                                        font.family: Theme.fontFamily
                                         font.weight: Theme.bodyWeight
                                         font.pixelSize: Theme.fontSize(17)
                                     }

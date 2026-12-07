@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""The once-a-day greeting: today's weather and yesterday's focus time."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import urllib.parse
+import urllib.request
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from cozy_state import JsonStore, StateError
+
+
+HOME = Path.home()
+CONFIG_ROOT = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "cozy"
+FOCUS_LOG = CONFIG_ROOT / "focus-log.json"
+DAY_STARTS_AT = 4  # an unlock at 02:00 still belongs to the evening before
+TIMEOUT = 4
+GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
+FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
+DEFAULT_STATE = {"version": 1, "enabled": True, "lastGreeted": "", "location": None}
+STORE = JsonStore(CONFIG_ROOT / "morning.json", DEFAULT_STATE, expected_type=dict,
+                  strict=True, current_version=1, migrations={})
+
+
+class MorningError(RuntimeError):
+    pass
+
+
+def read_state() -> dict[str, object]:
+    try:
+        value = STORE.read()
+    except StateError as error:
+        raise MorningError(str(error)) from error
+    location = value.get("location")
+    valid = (isinstance(location, dict)
+             and all(isinstance(location.get(key), (int, float)) for key in ("latitude", "longitude")))
+    return {
+        "version": 1,
+        "enabled": value.get("enabled") is not False,
+        "lastGreeted": str(value.get("lastGreeted") or ""),
+        "location": {"name": str(location.get("name") or ""),
+                     "latitude": float(location["latitude"]),
+                     "longitude": float(location["longitude"])} if valid else None,
+    }
+
+
+def write_state(value: dict[str, object]) -> None:
+    try:
+        STORE.write(value)
+    except StateError as error:
+        raise MorningError(str(error)) from error
+
+
+def fetch(url: str, query: dict[str, object]) -> dict[str, object]:
+    request = urllib.request.Request(
+        url + "?" + urllib.parse.urlencode(query), headers={"User-Agent": "cozy-desktop"})
+    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        value = json.load(response)
+    if not isinstance(value, dict):
+        raise ValueError("unexpected response")
+    return value
+
+
+def weather(location: dict[str, object] | None) -> dict[str, object] | None:
+    """Today's forecast, or None when no place is set or the lookup fails."""
+    if location is None:
+        return None
+    try:
+        value = fetch(FORECAST_URL, {
+            "latitude": location["latitude"], "longitude": location["longitude"],
+            "current": "temperature_2m,weather_code,is_day",
+            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+            "timezone": "auto", "forecast_days": 1,
+        })
+        current, daily = value["current"], value["daily"]
+        return {
+            "place": location["name"],
+            "temperature": round(float(current["temperature_2m"])),
+            "code": int(current["weather_code"]),
+            "night": int(current.get("is_day", 1)) == 0,
+            "high": round(float(daily["temperature_2m_max"][0])),
+            "low": round(float(daily["temperature_2m_min"][0])),
+            "rainChance": int(daily["precipitation_probability_max"][0] or 0),
+        }
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+
+
+def focus_on(day: date) -> dict[str, int]:
+    try:
+        entry = json.loads(FOCUS_LOG.read_text(encoding="utf-8"))["days"][day.isoformat()]
+        return {"seconds": int(entry["seconds"]), "sessions": int(entry["sessions"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"seconds": 0, "sessions": 0}
+
+
+def greeting(hour: int) -> str:
+    if DAY_STARTS_AT <= hour < 12:
+        return "Good morning"
+    return "Good afternoon" if 12 <= hour < 18 else "Good evening"
+
+
+def command_check(force: bool) -> dict[str, object]:
+    state = read_state()
+    now = datetime.now()
+    today = (now - timedelta(hours=DAY_STARTS_AT)).date()
+    if not force and (not state["enabled"] or state["lastGreeted"] == today.isoformat()):
+        return {"show": False}
+    if not force:
+        # Claim the day first, so two unlocks in a row cannot both greet.
+        write_state({**state, "lastGreeted": today.isoformat()})
+    return {
+        "show": True,
+        "greeting": greeting(now.hour),
+        "weather": weather(state["location"]),
+        "focus": focus_on(today - timedelta(days=1)),
+    }
+
+
+def command_place(query: str) -> dict[str, object]:
+    try:
+        results = fetch(GEOCODE_URL, {"name": query, "count": 1, "format": "json"}).get("results")
+    except (OSError, ValueError) as error:
+        raise MorningError("The place could not be looked up. Check the connection.") from error
+    if not isinstance(results, list) or not results:
+        raise MorningError(f"No place called “{query}” was found.")
+    found = results[0]
+    name = ", ".join(part for part in (found.get("name"), found.get("country")) if part)
+    # Two decimals is about a kilometre: enough for weather, vague enough to share.
+    location = {"name": name, "latitude": round(float(found["latitude"]), 2),
+                "longitude": round(float(found["longitude"]), 2)}
+    write_state({**read_state(), "location": location})
+    return status()
+
+
+def status() -> dict[str, object]:
+    state = read_state()
+    return {"enabled": state["enabled"], "lastGreeted": state["lastGreeted"],
+            "place": state["location"]["name"] if state["location"] else ""}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="cozy-morning", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("check", help="print the greeting if today has none yet")
+    check.add_argument("--force", action="store_true", help="always print; do not mark today")
+    commands.add_parser("status")
+    enable = commands.add_parser("enable")
+    enable.add_argument("value", choices=("on", "off"))
+    place = commands.add_parser("place", help="choose where the weather is for")
+    place.add_argument("name", help='a town, or "off" to stop looking up weather')
+    arguments = parser.parse_args()
+
+    if arguments.command == "check":
+        result = command_check(arguments.force)
+    elif arguments.command == "enable":
+        write_state({**read_state(), "enabled": arguments.value == "on"})
+        result = status()
+    elif arguments.command == "place" and arguments.name == "off":
+        write_state({**read_state(), "location": None})
+        result = status()
+    elif arguments.command == "place":
+        result = command_place(arguments.name)
+    else:
+        result = status()
+    print(json.dumps(result, separators=(",", ":"), ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except MorningError as error:
+        print(f"cozy-morning: {error}", file=sys.stderr)
+        raise SystemExit(2)

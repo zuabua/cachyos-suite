@@ -54,14 +54,14 @@ hypr_keyword() {
 
 interface_rounding() {
   local style_file="${STATE_DIR}/style.json" value
-  value="$(jq -r '.tokens.windowRounding // 0' "${style_file}" 2>/dev/null || printf 0)"
+  value="$(jq -r '.tokens.windowRounding // 12' "${style_file}" 2>/dev/null || printf 0)"
   [[ "${value}" =~ ^[0-9]+$ ]] || value=8
   printf '%s\n' "${value}"
 }
 
 interface_top_inset() {
   local style_file="${STATE_DIR}/style.json" value
-  value="$(jq -r '.tokens.windowTopInset // 28' "${style_file}" 2>/dev/null || printf 28)"
+  value="$(jq -r '.tokens.windowTopInset // 40' "${style_file}" 2>/dev/null || printf 28)"
   [[ "${value}" =~ ^[0-9]+$ ]] || value=0
   printf '%s\n' "${value}"
 }

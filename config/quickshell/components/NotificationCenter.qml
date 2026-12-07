@@ -171,7 +171,7 @@ PopupWindow {
     function statusText() {
         const count = root.notifications.length;
         if (count === 0)
-            return "all quiet";
+            return "All clear";
         return count + (count === 1 ? " notification" : " notifications")
             + " from " + root.applicationCount
             + (root.applicationCount === 1 ? " app" : " apps");
@@ -188,8 +188,8 @@ PopupWindow {
     anchor.item: anchorItem
     anchor.edges: Edges.Bottom | Edges.Right
     anchor.gravity: Edges.Bottom | Edges.Left
-    anchor.margins.top: Theme.spaceXl + 6
-    implicitWidth: 340
+    anchor.margins.bottom: -Theme.popoverGap
+    implicitWidth: 360
     implicitHeight: 440
     color: "transparent"
     grabFocus: true
@@ -256,7 +256,7 @@ PopupWindow {
                         Accessible.name: root.notificationService.quiet ? "Disable Quiet mode" : "Enable Quiet mode"
                         Text {
                             id: quietLabel; anchors.centerIn: parent
-                            text: root.notificationService.quiet ? "quiet on" : "quiet"
+                            text: root.notificationService.quiet ? "Quiet on" : "Quiet"
                             color: root.notificationService.quiet ? Theme.accent : Theme.textMuted
                             font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize(10); font.weight: Theme.strongWeight
                         }
@@ -269,7 +269,7 @@ PopupWindow {
                     height: 20
                     Text {
                         anchors.left: parent.left; text: root.statusText(); color: Theme.textMuted
-                        font.family: Theme.monoFamily; font.pixelSize: Theme.fontSize(9); font.weight: Theme.strongWeight
+                        font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize(9); font.weight: Theme.strongWeight
                     }
                     ConfirmationAction {
                         id: clearAction
@@ -325,7 +325,7 @@ PopupWindow {
                                 text: entryDelegate.modelData.type === "group"
                                     ? entryDelegate.modelData.group.items.length + "  "
                                         + (root.expandedGroups[entryDelegate.modelData.groupKey] ? "⌃" : "⌄") : ""
-                                color: Theme.textMuted; font.family: Theme.monoFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(9)
+                                color: Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(9)
                             }
                             HoverHandler { id: groupHover }
                             TapHandler {
@@ -360,7 +360,7 @@ PopupWindow {
                             anchors.centerIn: parent; spacing: Theme.spaceSm
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter; text: "○"; color: Theme.sage
-                                font.family: Theme.monoFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(24)
+                                font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(24)
                             }
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter
@@ -374,9 +374,9 @@ PopupWindow {
                 Text {
                     width: parent.width; height: 18
                     verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter
-                    text: "↑↓ navigate   ←→ groups   Enter open   1/2 actions   Del dismiss"
+                    text: "↑↓ move    ↵ open    Del dismiss    Q quiet"
                     color: Theme.textMuted; opacity: 0.68
-                    font.family: Theme.monoFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(8)
+                    font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(8)
                 }
             }
         }

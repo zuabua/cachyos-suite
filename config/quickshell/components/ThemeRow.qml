@@ -9,7 +9,7 @@ Rectangle {
     property bool available: true
     signal activated()
 
-    width: 270
+    width: parent ? parent.width : 328
     height: 54
     radius: Theme.radiusMedium
     color: selected ? Theme.accentSoft : hover.hovered ? Theme.surfaceHover : Theme.surface

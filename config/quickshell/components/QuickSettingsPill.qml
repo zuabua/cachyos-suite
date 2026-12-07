@@ -21,38 +21,36 @@ StatusPill {
         return parts.length > 0 ? parts.join(" · ") : "Quick Settings";
     }
 
-    implicitWidth: 28
-    implicitHeight: 28
+    implicitWidth: statusRow.implicitWidth + Theme.spaceSm * 2
+    implicitHeight: 26
     accessibleName: root.statusDescription
     tooltip: root.statusDescription
     onActivated: root.toggled()
 
-    Grid {
+    Row {
+        id: statusRow
         anchors.centerIn: parent
-        columns: 2
-        spacing: 3
+        spacing: Theme.spaceSm
 
-        Repeater {
-            model: 4
+        Icon {
+            visible: root.controller.wifiPresent
+            name: root.controller.wifiConnected ? "wifi" : "wifiOff"
+            color: root.barTextColor
+            opacity: root.controller.wifiConnected
+                ? 0.6 + root.controller.wifiStrength / 100 * 0.4 : 0.5
+        }
 
-            Rectangle {
-                required property int index
-                width: 4
-                height: 4
-                radius: 2
-                color: root.barTextColor
-                opacity: {
-                    if (index === 1 && root.controller.wifiConnected)
-                        return 0.45 + root.controller.wifiStrength / 100 * 0.55;
-                    if (index === 2 && root.controller.bluetoothAvailable
-                            && root.controller.bluetoothEnabled)
-                        return root.controller.connectedBluetoothDevices > 0 ? 1 : 0.58;
-                    if (index === 3 && root.controller.brightnessAvailable)
-                        return 0.35 + root.controller.brightness * 0.65;
-                    return index === 0 ? 1 : 0.48;
-                }
-            }
+        Icon {
+            visible: root.controller.bluetoothAvailable && root.controller.bluetoothEnabled
+            name: "bluetooth"
+            color: root.controller.connectedBluetoothDevices > 0 ? Theme.accent : root.barTextColor
+            opacity: root.controller.connectedBluetoothDevices > 0 ? 1 : 0.6
+        }
+
+        Icon {
+            visible: !root.controller.wifiPresent
+            name: "cog"
+            color: root.barTextColor
         }
     }
-
 }

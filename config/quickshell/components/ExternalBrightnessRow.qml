@@ -49,7 +49,7 @@ Rectangle {
         text: root.busy ? "…" : root.monitor.controllable
             ? Math.round(root.previewBrightness * 100) + "%" : "unavailable"
         color: root.monitor.controllable ? Theme.textMuted : Theme.danger
-        font.family: Theme.monoFamily
+        font.family: Theme.fontFamily
         font.weight: Theme.bodyWeight
         font.pixelSize: Theme.fontSize(8)
     }

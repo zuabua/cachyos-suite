@@ -13,7 +13,7 @@ Rectangle {
     signal activated()
 
     implicitWidth: 28
-    implicitHeight: 28
+    implicitHeight: 26
     radius: Theme.radiusSmall
     color: hovered ? Theme.surfaceHover : "transparent"
     border.width: activeFocus ? 2 : 0

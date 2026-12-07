@@ -154,8 +154,8 @@ PopupWindow {
     anchor.item: anchorItem
     anchor.edges: Edges.Bottom | Edges.Right
     anchor.gravity: Edges.Bottom | Edges.Left
-    anchor.margins.top: Theme.spaceXl + 6
-    implicitWidth: 320
+    anchor.margins.bottom: -Theme.popoverGap
+    implicitWidth: 360
     implicitHeight: 560
     color: "transparent"
     grabFocus: true
@@ -279,7 +279,8 @@ PopupWindow {
 
                     Text {
                         anchors.centerIn: parent
-                        text: root.available && root.sink.audio.muted ? "×" : "♪"
+                        text: Theme.icon(root.available && root.sink.audio.muted ? "mute" : "volume")
+                        font.family: Theme.iconFamily
                         color: root.available && root.sink.audio.muted ? Theme.danger : Theme.accent
                         font.pixelSize: Theme.fontSize(20)
                     }
@@ -324,7 +325,7 @@ PopupWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     text: root.available ? Math.round(root.sink.audio.volume * 100) + "%" : "--"
                     color: Theme.textMuted
-                    font.family: Theme.monoFamily
+                    font.family: Theme.fontFamily
                     font.weight: Theme.bodyWeight
                     font.pixelSize: Theme.fontSize(12)
                 }
@@ -366,7 +367,7 @@ PopupWindow {
                     font.weight: Theme.strongWeight
                 }
 
-                Slider {
+                CozySlider {
                 id: volumeSlider
                 width: parent.width
                 height: 30
@@ -473,7 +474,7 @@ PopupWindow {
                         anchors.verticalCenter: parent.verticalCenter
                         text: root.sourceAvailable ? Math.round(root.source.audio.volume * 100) + "%" : "--"
                         color: Theme.textMuted
-                        font.family: Theme.monoFamily
+                        font.family: Theme.fontFamily
                         font.weight: Theme.bodyWeight
                         font.pixelSize: Theme.fontSize(10)
                     }
@@ -482,7 +483,8 @@ PopupWindow {
                         id: micMute
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        text: root.sourceAvailable && root.source.audio.muted ? "×" : "♪"
+                        text: Theme.icon(root.sourceAvailable && root.source.audio.muted ? "micOff" : "mic")
+                        font.family: Theme.iconFamily
                         color: root.sourceAvailable && root.source.audio.muted ? Theme.danger : Theme.accent
                         font.pixelSize: Theme.fontSize(15)
 
@@ -493,7 +495,7 @@ PopupWindow {
                     }
                 }
 
-                Slider {
+                CozySlider {
                     id: microphoneSlider
                     width: parent.width
                     from: 0
@@ -514,7 +516,7 @@ PopupWindow {
                             width: microphoneSlider.visualPosition * parent.width
                             height: parent.height
                             radius: parent.radius
-                            color: Theme.sage
+                            color: Theme.accent
                         }
                     }
                 }

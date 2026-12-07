@@ -115,6 +115,24 @@ def summary(scene: dict[str, Any]) -> str:
             f"{len(places)} workspace{'' if len(places) == 1 else 's'}")
 
 
+def shape(scene: dict[str, Any]) -> list[list[float]]:
+    """Rectangles, as fractions of the screen, that draw the scene's first workspace."""
+    if not scene["windows"]:
+        return []
+    first = scene["windows"][0]
+    group = [item for item in scene["windows"]
+             if (item["screen"], item["slot"]) == (first["screen"], first["slot"])]
+    drawn = []
+    for index, item in enumerate(group):
+        value = item.get("shape") or item.get("floating")
+        valid = isinstance(value, list) and len(value) == 4 and all(
+            isinstance(part, (int, float)) and not isinstance(part, bool) for part in value)
+        # Scenes saved before shapes existed are drawn as equal columns.
+        rectangle = value if valid else [index / len(group), 0.0, 1 / len(group), 1.0]
+        drawn.append([max(0.0, min(1.0, float(part))) for part in rectangle])
+    return drawn
+
+
 def list_scenes() -> list[dict[str, object]]:
     scenes: list[dict[str, object]] = []
     for path in sorted(SCENE_ROOT.glob("*.json")):
@@ -126,6 +144,7 @@ def list_scenes() -> list[dict[str, object]]:
             "id": path.stem,
             "name": scene["name"],
             "summary": summary(scene),
+            "shape": shape(scene),
             "keywords": " ".join(sorted({item["class"] for item in scene["windows"]})),
         })
     return scenes
@@ -397,9 +416,10 @@ def capture(name: str, everything: bool) -> tuple[dict[str, Any], list[str]]:
             else:
                 skipped.append(window_class)
                 continue
-        if window.get("floating"):
-            geometry = relative_geometry(window, monitors)
-            if geometry:
+        geometry = relative_geometry(window, monitors)
+        if geometry:
+            entry["shape"] = geometry  # only used to draw the scene in the launcher
+            if window.get("floating"):
                 entry["floating"] = geometry
         saved.append(entry)
     scene: dict[str, Any] = {"version": VERSION, "name": name, "windows": saved}

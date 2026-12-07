@@ -66,7 +66,7 @@ class AccessibilityPolishTests(unittest.TestCase):
 
     def test_floating_bar_contrast_is_resolved_and_forwarded_per_monitor(self) -> None:
         bar = self.source("Bar.qml")
-        self.assertIn("wallpaperController.toneFor(modelData.name)", bar)
+        self.assertIn("color: bar.islandColor", bar)
         self.assertIn("barLayoutController.contrastFor(layoutTarget)", bar)
         self.assertGreaterEqual(bar.count("barTextColor: bar.resolvedBarText"), 9)
         settings = self.source("CozySettingsOverlay.qml")
@@ -74,11 +74,10 @@ class AccessibilityPolishTests(unittest.TestCase):
         self.assertIn('setContrast("primary"', settings)
         self.assertIn('setContrast("secondary"', settings)
 
-    def test_still_marks_the_active_workspace_with_resolved_bar_color(self) -> None:
+    def test_active_workspace_contrasts_with_the_gliding_highlight(self) -> None:
         workspace = self.source("WorkspacePill.qml")
-        self.assertIn("visible: !root.active", workspace)
-        self.assertIn("visible: root.active", workspace)
-        self.assertIn("color: root.barTextColor", workspace)
+        self.assertIn("root.active ? Theme.background : root.barTextColor", workspace)
+        self.assertIn("id: workspaceBeam", self.source("Bar.qml"))
 
     def test_removable_storage_is_wired_through_quick_settings(self) -> None:
         shell = (PROJECT_ROOT / "config" / "quickshell" / "shell.qml").read_text(

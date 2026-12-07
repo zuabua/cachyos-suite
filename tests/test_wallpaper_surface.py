@@ -13,8 +13,8 @@ class WallpaperSurfaceTests(unittest.TestCase):
             PROJECT_ROOT / "config/quickshell/components/Wallpaper.qml"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("visible: selectedWallpaper.status !== Image.Ready", wallpaper)
-        self.assertIn("opacity: status === Image.Ready ? 1 : 0", wallpaper)
+        self.assertEqual(wallpaper.count("visible: !wallpaper.hasPicture"), 2)
+        self.assertIn("opacity: shown ? 1 : 0", wallpaper)
 
 
 if __name__ == "__main__":

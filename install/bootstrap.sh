@@ -20,7 +20,10 @@ usage() {
     'Usage: ./install.sh [--dry-run] [--install-packages]' \
     '' \
     '  --dry-run           Print changes without modifying files.' \
-    '  --install-packages  Install missing core packages with pacman.'
+    '  --install-packages  Install missing core packages with pacman.' \
+    '' \
+    'Optional extras have their own installers and are never set up from here:' \
+    '  install/install-greeter.sh  the login screen'
 }
 
 log() {

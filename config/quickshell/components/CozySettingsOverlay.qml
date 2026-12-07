@@ -23,6 +23,8 @@ PanelWindow {
     required property var barLayoutController
     required property var clipboardController
     required property var backupController
+    required property var soundController
+    required property var morningController
 
     property string selectedPage: "overview"
     property string query: ""
@@ -37,19 +39,19 @@ PanelWindow {
     readonly property var bluetoothAdapter: Bluetooth.defaultAdapter
     readonly property int connectedBluetoothDevices: Bluetooth.devices.values.filter(function(device) { return device.connected; }).length
     readonly property var navigation: [
-        { "id": "overview", "symbol": "⌂", "title": "Overview", "subtitle": "Your Cozy desktop", "keywords": "home status" },
-        { "id": "appearance", "symbol": "Aa", "title": "Appearance", "subtitle": "Themes and atmosphere", "keywords": "color wallpaper blur theme interface style density rounded clean soft" },
-        { "id": "audio", "symbol": "♪", "title": "Audio", "subtitle": "Output and microphone", "keywords": "sound volume speaker" },
-        { "id": "connectivity", "symbol": "⌁", "title": "Connectivity", "subtitle": "Wi-Fi and Bluetooth", "keywords": "network wireless devices" },
-        { "id": "input", "symbol": "↖", "title": "Input", "subtitle": "Keyboard and pointer", "keywords": "touchpad sensitivity layout mouse" },
-        { "id": "keyboard", "symbol": "⌨", "title": "Keyboard", "subtitle": "Shortcuts and bindings", "keywords": "keys shortcuts hotkeys" },
-        { "id": "displays", "symbol": "▣", "title": "Displays", "subtitle": "Monitors and workspaces", "keywords": "monitor screen workspace layout" },
-        { "id": "applications", "symbol": "Ws", "title": "Applications", "subtitle": "Default window placement", "keywords": "windows app workspace rules" },
-        { "id": "power", "symbol": "○", "title": "Power", "subtitle": "Idle, lock and suspend", "keywords": "battery idle lock sleep suspend" },
-        { "id": "notifications", "symbol": "N", "title": "Notifications", "subtitle": "Quiet mode and history", "keywords": "alerts quiet history retention" },
-        { "id": "gaming", "symbol": "G", "title": "Gaming", "subtitle": "Performance and game rules", "keywords": "game tearing latency pointer performance" },
-        { "id": "backup", "symbol": "B2", "title": "Backup", "subtitle": "Encrypted Backblaze protection", "keywords": "cloud restic b2 restore recovery files folders snapshots" },
-        { "id": "system", "symbol": "i", "title": "System", "subtitle": "Hardware and diagnostics", "keywords": "gpu nvidia doctor repair version" }
+        { "id": "overview", "symbol": Theme.icon("home"), "title": "Overview", "subtitle": "Your Cozy desktop", "keywords": "home status" },
+        { "id": "appearance", "symbol": Theme.icon("palette"), "title": "Appearance", "subtitle": "Themes and atmosphere", "keywords": "color wallpaper blur theme interface style density rounded clean soft" },
+        { "id": "audio", "symbol": Theme.icon("volume"), "title": "Audio", "subtitle": "Output and microphone", "keywords": "sound volume speaker" },
+        { "id": "connectivity", "symbol": Theme.icon("wifi"), "title": "Connectivity", "subtitle": "Wi-Fi and Bluetooth", "keywords": "network wireless devices" },
+        { "id": "input", "symbol": Theme.icon("mouse"), "title": "Input", "subtitle": "Keyboard and pointer", "keywords": "touchpad sensitivity layout mouse" },
+        { "id": "keyboard", "symbol": Theme.icon("keyboard"), "title": "Keyboard", "subtitle": "Shortcuts and bindings", "keywords": "keys shortcuts hotkeys" },
+        { "id": "displays", "symbol": Theme.icon("monitor"), "title": "Displays", "subtitle": "Monitors and workspaces", "keywords": "monitor screen workspace layout" },
+        { "id": "applications", "symbol": Theme.icon("apps"), "title": "Applications", "subtitle": "Default window placement", "keywords": "windows app workspace rules" },
+        { "id": "power", "symbol": Theme.icon("power"), "title": "Power", "subtitle": "Idle, lock and suspend", "keywords": "battery idle lock sleep suspend" },
+        { "id": "notifications", "symbol": Theme.icon("bell"), "title": "Notifications", "subtitle": "Quiet mode and history", "keywords": "alerts quiet history retention" },
+        { "id": "gaming", "symbol": Theme.icon("game"), "title": "Gaming", "subtitle": "Performance and game rules", "keywords": "game tearing latency pointer performance" },
+        { "id": "backup", "symbol": Theme.icon("cloud"), "title": "Backup", "subtitle": "Encrypted Backblaze protection", "keywords": "cloud restic b2 restore recovery files folders snapshots" },
+        { "id": "system", "symbol": Theme.icon("info"), "title": "System", "subtitle": "Hardware and diagnostics", "keywords": "gpu nvidia doctor repair version" }
     ]
     readonly property var filteredNavigation: navigation.filter(function(item) {
         const needle = root.query.trim().toLowerCase();
@@ -197,7 +199,7 @@ PanelWindow {
     screen: targetScreen
     anchors { top: true; bottom: true; left: true; right: true }
     exclusiveZone: 0
-    color: "#780d0b0c"
+    color: Theme.scrim
     visible: false
     WlrLayershell.namespace: "cozy-settings-flat"
     WlrLayershell.layer: WlrLayer.Overlay
@@ -216,14 +218,14 @@ PanelWindow {
     GlassSurface {
         id: panel
         anchors.centerIn: parent
-        width: Math.min(1020, parent.width - 56)
-        height: Math.min(720, parent.height - 80)
+        width: Math.min(1120, parent.width - 56)
+        height: Math.min(780, parent.height - 80)
         radius: Theme.radiusLarge
         color: Theme.surfaceFrostedStrong
         scale: root.visible ? 1 : 0.97
         opacity: root.visible ? 1 : 0
 
-        Behavior on scale { NumberAnimation { duration: Theme.animationNormal; easing.type: Easing.OutBack } }
+        Behavior on scale { NumberAnimation { duration: Theme.animationNormal; easing.type: Easing.OutQuint } }
         Behavior on opacity { NumberAnimation { duration: Theme.animationFast; easing.type: Easing.OutCubic } }
         TapHandler { }
 
@@ -270,7 +272,7 @@ PanelWindow {
                         }
 
                         Text {
-                            text: "A quieter place for every preference"
+                            text: "Type to jump to a setting"
                             color: Theme.textMuted
                             font.family: Theme.fontFamily
                             font.weight: Theme.bodyWeight
@@ -291,11 +293,10 @@ PanelWindow {
                             anchors.left: parent.left
                             anchors.leftMargin: Theme.spaceMd
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "⌕"
-                            color: Theme.sage
-                            font.family: Theme.monoFamily
-                            font.weight: Theme.bodyWeight
+                            text: Theme.icon("search")
+                            color: Theme.accent
                             font.pixelSize: Theme.fontSize(15)
+                            font.family: Theme.iconFamily
                         }
 
                         TextInput {
@@ -378,7 +379,7 @@ PanelWindow {
                         color: Theme.textMuted
                         opacity: 0.6
                         horizontalAlignment: Text.AlignHCenter
-                        font.family: Theme.monoFamily
+                        font.family: Theme.fontFamily
                         font.weight: Theme.bodyWeight
                         font.pixelSize: Theme.fontSize(8)
                     }
@@ -436,11 +437,10 @@ PanelWindow {
 
                             Text {
                                 anchors.centerIn: parent
-                                text: "×"
+                                text: Theme.icon("close")
                                 color: Theme.textMuted
-                                font.family: Theme.fontFamily
-                                font.weight: Theme.bodyWeight
-                                font.pixelSize: Theme.fontSize(18)
+                                font.pixelSize: Theme.fontSize(13)
+                                font.family: Theme.iconFamily
                             }
 
                             HoverHandler { id: closeHover }
@@ -541,6 +541,47 @@ PanelWindow {
                         appearanceFlick.contentY = Math.max(0, colorEditor.y - Theme.spaceMd);
                     });
             }
+            SettingsCard {
+                width: parent.width
+                title: "Living desktop"
+                description: "Small touches that follow what you are doing."
+
+                SettingsToggle {
+                    width: parent.width
+                    title: "Music tints the desktop"
+                    description: "While a song plays, the accent color drifts toward its cover"
+                    checked: root.themeController.options.musicTint !== false
+                    available: !root.themeController.busy
+                    onToggled: function(checked) { root.themeController.setOption("musicTint", checked); }
+                }
+                SettingsToggle {
+                    width: parent.width
+                    title: "Clock on an empty desktop"
+                    description: "A faint clock and date sit in the wallpaper when no window is open"
+                    checked: root.themeController.options.etchedClock !== false
+                    available: !root.themeController.busy
+                    onToggled: function(checked) { root.themeController.setOption("etchedClock", checked); }
+                }
+                SettingsToggle {
+                    width: parent.width
+                    title: "Ambient screen before locking"
+                    description: "When the screen dims from idleness, show a slow drifting clock"
+                    checked: root.themeController.options.ambient !== false
+                    available: !root.themeController.busy
+                    onToggled: function(checked) { root.themeController.setOption("ambient", checked); }
+                }
+                SettingsToggle {
+                    width: parent.width
+                    title: "Firefox follows the palette"
+                    description: root.themeController.options.firefox === true
+                        ? "On · Firefox picks up new colors each time it starts"
+                        : "Adds one line to Firefox's own style files; restart Firefox afterwards"
+                    checked: root.themeController.options.firefox === true
+                    available: !root.themeController.busy
+                    onToggled: function(checked) { root.themeController.setOption("firefox", checked); }
+                }
+            }
+
             SettingsCard {
                 width: parent.width
                 title: "Wallpaper-derived color"
@@ -671,7 +712,7 @@ PanelWindow {
             SettingsCard {
                 width: parent.width
                 title: "Floating bar contrast"
-                description: "Automatic samples the top of each display’s wallpaper. Choose a fixed text tone when an image needs a manual correction."
+                description: "Automatic follows the color scheme. Light text uses dark glass and dark text uses light glass."
 
                 Column {
                     width: parent.width
@@ -844,7 +885,7 @@ PanelWindow {
                     available: root.audioAvailable
                     onToggled: function(checked) { root.audioSink.audio.muted = checked; }
                 }
-                Slider {
+                CozySlider {
                     width: parent.width
                     from: 0; to: 1.5
                     value: root.audioAvailable ? root.audioSink.audio.volume : 0
@@ -878,7 +919,7 @@ PanelWindow {
                     available: root.microphoneAvailable
                     onToggled: function(checked) { root.audioSource.audio.muted = checked; }
                 }
-                Slider {
+                CozySlider {
                     width: parent.width
                     from: 0; to: 1
                     value: root.microphoneAvailable ? root.audioSource.audio.volume : 0
@@ -1037,7 +1078,7 @@ PanelWindow {
                             }
                             Text {
                                 anchors.right: parent.right; anchors.rightMargin: Theme.spaceMd; anchors.verticalCenter: parent.verticalCenter
-                                text: root.shortcutLabel(modelData); color: Theme.sage; font.family: Theme.monoFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(9)
+                                text: root.shortcutLabel(modelData); color: Theme.sage; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(9)
                             }
                         }
                     }
@@ -1073,7 +1114,7 @@ PanelWindow {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: modelData.name
                                 color: Theme.text
-                                font.family: Theme.monoFamily
+                                font.family: Theme.fontFamily
                                 font.weight: Theme.bodyWeight
                                 font.pixelSize: Theme.fontSize(11)
                             }
@@ -1499,7 +1540,7 @@ PanelWindow {
                                 text: clipboardExclusion.modelData
                                 elide: Text.ElideMiddle
                                 color: Theme.text
-                                font.family: Theme.monoFamily
+                                font.family: Theme.fontFamily
                                 font.weight: Theme.bodyWeight
                                 font.pixelSize: Theme.fontSize(9)
                             }
@@ -1509,11 +1550,10 @@ PanelWindow {
                                 anchors.right: parent.right
                                 anchors.rightMargin: Theme.spaceMd
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: "×"
+                                text: Theme.icon("close")
                                 color: exclusionRemoveHover.hovered ? Theme.danger : Theme.textMuted
-                                font.family: Theme.monoFamily
-                                font.weight: Theme.bodyWeight
-                                font.pixelSize: Theme.fontSize(12)
+                                font.pixelSize: Theme.fontSize(13)
+                                font.family: Theme.iconFamily
                                 HoverHandler { id: exclusionRemoveHover }
                                 TapHandler {
                                     enabled: !root.clipboardController.saving
@@ -1533,7 +1573,7 @@ PanelWindow {
                         width: parent.width - addExclusionButton.width - Theme.spaceSm
                         height: 36
                         placeholder: "Application class, for example com.example.vault"
-                        fontFamily: Theme.monoFamily
+                        fontFamily: Theme.fontFamily
                         fontPixelSize: Theme.fontSize(10)
                         hidePlaceholderOnFocus: false
                         onAccepted: {
@@ -1696,6 +1736,87 @@ PanelWindow {
                     description: root.notificationController.quiet ? "Only critical alerts interrupt" : "Notifications may show toasts"
                     checked: root.notificationController.quiet
                     onToggled: function(checked) { root.notificationController.setQuiet(checked); }
+                }
+            }
+
+            SettingsCard {
+                width: parent.width
+                title: "Sounds"
+                description: "Soft chimes for notifications, devices, screenshots, and the focus timer. Always silent in gaming mode."
+                SettingsToggle {
+                    width: parent.width
+                    title: "Desktop sounds"
+                    description: root.soundController.enabled ? "On · announcements stay silent in quiet mode" : "Off"
+                    checked: root.soundController.enabled
+                    onToggled: function(checked) { root.soundController.setEnabled(checked); }
+                }
+
+                Text {
+                    text: "Loudness · " + Math.round(root.soundController.volume * 100) + "%"
+                    color: Theme.textMuted
+                    font.family: Theme.fontFamily
+                    font.weight: Theme.bodyWeight
+                    font.pixelSize: Theme.fontSize(10)
+                }
+                CozySlider {
+                    width: parent.width
+                    from: 0; to: 1
+                    value: root.soundController.volume
+                    enabled: root.soundController.enabled
+                    onMoved: root.soundController.setVolume(value)
+                }
+            }
+
+            SettingsCard {
+                width: parent.width
+                title: "Good morning"
+                description: "A short greeting from the clock the first time you unlock each day."
+                SettingsToggle {
+                    width: parent.width
+                    title: "Daily greeting"
+                    description: root.morningController.enabled ? "Shown once a day" : "Off"
+                    checked: root.morningController.enabled
+                    onToggled: function(checked) { root.morningController.setEnabled(checked); }
+                }
+
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: root.morningController.error.length > 0 ? root.morningController.error
+                        : root.morningController.place.length > 0
+                            ? "Weather for " + root.morningController.place + ". Clear the field and press Enter to stop."
+                            : "Type your town and press Enter to add the weather. Only the town's rough position is sent, to open-meteo.com, once a day."
+                    color: root.morningController.error.length > 0 ? Theme.danger : Theme.textMuted
+                    font.family: Theme.fontFamily
+                    font.weight: Theme.bodyWeight
+                    font.pixelSize: Theme.fontSize(10)
+                }
+
+                Row {
+                    width: parent.width
+                    spacing: Theme.spaceSm
+
+                    FormField {
+                        id: placeInput
+                        width: parent.width - previewGreeting.width - Theme.spaceSm
+                        height: 36
+                        placeholder: root.morningController.place.length > 0 ? root.morningController.place : "Town"
+                        fontPixelSize: Theme.fontSize(10)
+                        hidePlaceholderOnFocus: false
+                        onAccepted: {
+                            root.morningController.setPlace(text);
+                            text = "";
+                        }
+                    }
+
+                    ChoiceButton {
+                        id: previewGreeting
+                        label: "Preview"
+                        onChosen: {
+                            root.close();
+                            root.morningController.preview();
+                        }
+                    }
                 }
             }
 
@@ -1875,7 +1996,7 @@ PanelWindow {
                             width: parent.width - Theme.spaceSm
                             text: root.systemController.doctorOutput
                             color: root.systemController.doctorExitCode > 0 ? Theme.warning : Theme.textMuted
-                            font.family: Theme.monoFamily
+                            font.family: Theme.fontFamily
                             font.weight: Theme.bodyWeight
                             font.pixelSize: Theme.fontSize(8)
                             wrapMode: Text.Wrap

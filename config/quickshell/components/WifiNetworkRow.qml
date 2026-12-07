@@ -14,7 +14,7 @@ Rectangle {
     readonly property bool secured: network.security !== WifiSecurityType.Open
         && network.security !== WifiSecurityType.Owe
 
-    width: 270
+    width: parent ? parent.width : 328
     height: 48
     radius: Theme.radiusMedium
     color: hover.hovered ? Theme.surfaceHover : "transparent"
@@ -27,11 +27,11 @@ Rectangle {
         anchors.leftMargin: Theme.spaceMd
         anchors.verticalCenter: parent.verticalCenter
         width: 26
-        text: root.strength >= 70 ? "▂▅█" : root.strength >= 40 ? "▂▅·" : "▂··"
-        color: root.network.connected ? Theme.accent : Theme.sage
-        font.family: Theme.monoFamily
-        font.weight: Theme.bodyWeight
-        font.pixelSize: Theme.fontSize(10)
+        text: Theme.icon("wifi")
+        opacity: 0.35 + root.strength / 100 * 0.65
+        color: root.network.connected ? Theme.accent : Theme.text
+        font.family: Theme.iconFamily
+        font.pixelSize: Theme.fontSize(16)
     }
 
     Column {
@@ -78,9 +78,9 @@ Rectangle {
         anchors.right: parent.right
         anchors.rightMargin: Theme.spaceMd
         anchors.verticalCenter: parent.verticalCenter
-        text: root.network.connected ? "×" : root.secured ? "⌁" : "›"
+        text: Theme.icon(root.network.connected ? "close" : root.secured ? "lock" : "right")
         color: root.network.connected ? Theme.danger : Theme.textMuted
-        font.family: Theme.monoFamily
+        font.family: Theme.iconFamily
         font.weight: Theme.bodyWeight
         font.pixelSize: Theme.fontSize(14)
     }
