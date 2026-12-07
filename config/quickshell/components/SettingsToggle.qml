@@ -14,7 +14,7 @@ Rectangle {
 
     implicitWidth: 580
     implicitHeight: 50
-    radius: Theme.styledRadius(10, Theme.radiusSmall)
+    radius: Theme.radiusSmall
     color: hover.hovered || activeFocus ? Theme.withAlpha(Theme.surfaceHover, "72") : "transparent"
     border.width: activeFocus ? 2 : 0
     border.color: Theme.accentBorder

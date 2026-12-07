@@ -37,8 +37,7 @@ deep architecture, release packaging, or broad clean-machine testing.
 - Still is the flat reference-inspired style: square structural corners,
   heavier monospaced typography, no painted top-bar strip, and glyphs/text
   floating over the wallpaper.
-- Other styles must retain their authored rounded/frosted presentation. Do not
-  leak Still-specific geometry or monochrome behavior into them.
+- Still is the only interface style; the others were removed on purpose.
 - Firefox, VLC, games, video applications, and unknown apps stay opaque.
 - Preserve the existing Powerlevel10k layout.
 - Keep keybindings comfortable on a Danish keyboard; avoid awkward punctuation
@@ -65,7 +64,7 @@ deep architecture, release packaging, or broad clean-machine testing.
 - Shared interface style, color, and typography across Quickshell, Hyprland,
   Kitty, tmux, Zsh/Powerlevel10k, fzf, Yazi, Neovim, GTK 3/4, Qt Widgets,
   Hyprlock, and future SDDM installs.
-- Cozy, Clean, Soft, and Still interface styles plus manual, wallpaper-derived,
+- The Still interface style plus manual, wallpaper-derived,
   editable personal palettes and Catppuccin color schemes.
 
 ### Shell and daily controls

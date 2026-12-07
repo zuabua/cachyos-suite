@@ -76,8 +76,8 @@ class AccessibilityPolishTests(unittest.TestCase):
 
     def test_still_marks_the_active_workspace_with_resolved_bar_color(self) -> None:
         workspace = self.source("WorkspacePill.qml")
-        self.assertIn("visible: !Theme.monochromeBar || !root.active", workspace)
-        self.assertIn("visible: Theme.monochromeBar && root.active", workspace)
+        self.assertIn("visible: !root.active", workspace)
+        self.assertIn("visible: root.active", workspace)
         self.assertIn("color: root.barTextColor", workspace)
 
     def test_removable_storage_is_wired_through_quick_settings(self) -> None:

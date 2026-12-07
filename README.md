@@ -53,7 +53,7 @@ See [ROADMAP.md](ROADMAP.md) for implementation scope,
 [docs/DESIGN.md](docs/DESIGN.md) for the experience and visual direction, and
 [KEYBINDS.md](KEYBINDS.md) for the existing keybind reference. Early VM setup
 instructions are in [docs/INSTALLATION.md](docs/INSTALLATION.md).
-The independent interface-style and color-scheme layers are documented in
+The interface style and color schemes are documented in
 [docs/THEMING.md](docs/THEMING.md).
 Every command helper and internal Python module under `bin/` is explained in
 [docs/BIN_REFERENCE.md](docs/BIN_REFERENCE.md).
@@ -69,7 +69,7 @@ window without linking or replacing the current user's configuration.
 
 The first development slice now contains a bootstrap installer, Hyprland 0.55+
 Lua configuration, a two-monitor Quickshell shell, integrated desktop tools,
-independent Cozy/Clean/Soft/Still interface styles, and an automatic/manual global
+and an automatic/manual global
 color selector spanning the shell, terminal, editor, and GTK/Qt desktop
 applications, plus a matching blurred Hyprlock
 screen. The lock layout and PAM path have been

@@ -63,19 +63,10 @@ stored per monitor in `~/.config/cozy/wallpapers.json` and restored on login.
 
 ## Themes
 
-Open **Cozy Settings → Appearance** to choose an interface style independently
-from a color scheme. **Cozy** preserves the original warm glass treatment,
-**Clean** uses tighter geometry and quieter surfaces, and **Soft** provides
-airier spacing and fuller curves. **Still** uses opaque flat planes,
-near-square geometry, heavier monospaced typography, restrained motion, and a
-monochrome bar without floating islands. Each style controls shell radii,
-density, glass strength, borders, typography families, scale and semantic
-weights, motion timing, bar
-proportions, and bar emphasis without replacing the selected colors. The
-matching **Quiet Forest** color scheme is inspired by fog green, charcoal,
+Open **Cozy Settings → Appearance** to choose a color scheme. The **Quiet Forest** color scheme is inspired by fog green, charcoal,
 parchment, muted gold, and signal blue.
 
-When Still is active, **Appearance → Floating bar contrast** can use Automatic,
+**Appearance → Floating bar contrast** can use Automatic,
 Dark text, or Light text independently for the primary and secondary display.
 Automatic samples the wallpaper behind each bar, while the fixed modes provide
 a reliable correction for photographs whose average brightness is misleading.
@@ -92,8 +83,8 @@ remain distinct.
 Existing Kitty, tmux, and GTK 3 sessions refresh when the theme changes;
 restart a shell, Yazi, Neovim, or an already-open GTK 4/Qt application to pick
 up its new colors. The Qt bridge environment is loaded for new login sessions.
-Interface-style typography is also generated for Kitty, GTK 3/4, Hyprlock,
-and future SDDM installs, so changing style affects more than the shell alone.
+Cozy's typography is also generated for Kitty, GTK 3/4, Hyprlock, and future
+SDDM installs.
 
 The same controls are available from the terminal:
 
@@ -101,8 +92,6 @@ The same controls are available from the terminal:
 cozy-theme list
 cozy-theme set forest-study
 cozy-theme mode automatic
-cozy-theme style-list
-cozy-theme style clean
 cozy-theme override accent '#c98b70'
 cozy-theme clear-overrides
 ```
@@ -110,10 +99,8 @@ cozy-theme clear-overrides
 Theme state and generated application adapters live under
 `~/.config/cozy/`. Built-in presets remain in the repository's `themes/`
 directory, while imported personal themes are stored in
-`~/.config/cozy/themes/`. The active interface style is stored separately in
-`~/.config/cozy/style.json`; built-in style packs live under `styles/`, and
-personal packs can be installed with `cozy-theme style-import FILE`.
-See [`THEMING.md`](THEMING.md) for the style-pack and color-scheme formats.
+`~/.config/cozy/themes/`. See [`THEMING.md`](THEMING.md)
+for the style tokens and color-scheme format.
 
 ## Screenshots and colors
 

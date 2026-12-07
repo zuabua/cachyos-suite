@@ -14,7 +14,7 @@ Rectangle {
 
     implicitWidth: Math.min(252, content.implicitWidth + Theme.spaceMd * 2)
     implicitHeight: 28
-    radius: Theme.styledRadius(14, Theme.radiusSmall)
+    radius: Theme.radiusSmall
     color: hover.hovered ? Theme.surfaceHover : "transparent"
     clip: true
 
@@ -28,21 +28,18 @@ Rectangle {
         Rectangle {
             width: 21
             height: 21
-            radius: Theme.styledRadius(8, Theme.radiusSmall)
-            color: Theme.monochromeBar ? "transparent" : playHover.hovered ? Theme.accentSoft : Theme.surface
-            border.width: Theme.monochromeBar ? 0 : 1
-            border.color: Theme.border
+            radius: Theme.radiusSmall
+            color: "transparent"
 
             Text {
                 anchors.centerIn: parent
                 text: root.player && root.player.isPlaying ? "Ⅱ" : "▶"
-                color: Theme.monochromeBar ? root.barTextColor : Theme.accent
+                color: root.barTextColor
                 font.family: Theme.monoFamily
                 font.pixelSize: Theme.fontSize(root.player && root.player.isPlaying ? 9 : 8)
                 font.weight: Theme.headingWeight
             }
 
-            HoverHandler { id: playHover }
             TapHandler { onTapped: root.controller.togglePlaying() }
         }
 
@@ -52,7 +49,7 @@ Rectangle {
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
             text: root.title
-            color: Theme.monochromeBar ? root.barTextColor : Theme.text
+            color: root.barTextColor
             font.family: Theme.fontFamily
             font.pixelSize: Theme.barFontSize(11)
             font.weight: Theme.mediumWeight

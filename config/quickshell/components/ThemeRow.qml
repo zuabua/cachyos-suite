@@ -69,7 +69,7 @@ Rectangle {
                 required property var modelData
                 width: 16
                 height: 16
-                radius: Theme.styledRadius(8, Theme.radiusSmall)
+                radius: Theme.radiusSmall
                 color: modelData || Theme.surface
                 border.width: 1
                 border.color: "#5520181b"

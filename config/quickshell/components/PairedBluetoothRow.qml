@@ -16,7 +16,7 @@ Rectangle {
 
     width: 270
     height: 44
-    radius: Theme.styledRadius(13, Theme.radiusMedium)
+    radius: Theme.radiusMedium
     color: hover.hovered || confirming ? Theme.surfaceHover : "transparent"
     border.width: confirming ? 1 : 0
     border.color: confirming ? Theme.withAlpha(Theme.danger, "65") : "transparent"
@@ -27,7 +27,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: 28
         height: 28
-        radius: Theme.styledRadius(10, Theme.radiusSmall)
+        radius: Theme.radiusSmall
         color: root.device.connected ? Theme.accentSoft : Theme.surface
 
         Text {
@@ -82,7 +82,7 @@ Rectangle {
         Rectangle {
             width: root.device.connected ? 62 : 50
             height: 26
-            radius: Theme.styledRadius(8, Theme.radiusSmall)
+            radius: Theme.radiusSmall
             color: connectHover.hovered ? Theme.surfaceHover : "transparent"
 
             Text {
@@ -104,7 +104,7 @@ Rectangle {
         Rectangle {
             width: root.confirming || root.busy ? 56 : 46
             height: 26
-            radius: Theme.styledRadius(8, Theme.radiusSmall)
+            radius: Theme.radiusSmall
             color: removeHover.hovered || root.confirming ? Theme.surfaceHover : "transparent"
 
             Text {

@@ -413,7 +413,7 @@ SettingsPage {
                     required property var modelData
                     width: parent.width
                     height: 42
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: Theme.surfaceHover
 
                     Column {
@@ -547,7 +547,7 @@ SettingsPage {
             Rectangle {
                 width: parent.width
                 height: 5
-                radius: Theme.styledRadius(3, Theme.radiusSmall)
+                radius: Theme.radiusSmall
                 color: Theme.withAlpha(Theme.background, "90")
                 Rectangle {
                     width: parent.width * Math.max(0, Math.min(1,
@@ -623,7 +623,7 @@ SettingsPage {
         Rectangle {
             width: parent.width
             implicitHeight: retentionState.implicitHeight + Theme.spaceMd * 2
-            radius: Theme.styledRadius(10, Theme.radiusSmall)
+            radius: Theme.radiusSmall
             color: root.controller.retention.enabled ? Theme.accentSoft : Theme.surfaceHover
             Text {
                 id: retentionState
@@ -687,7 +687,7 @@ SettingsPage {
                 width: parent.width
                 height: Math.min(180, Math.max(54,
                     root.retentionRemoveCount() * 38 + 12))
-                radius: Theme.styledRadius(10, Theme.radiusSmall)
+                radius: Theme.radiusSmall
                 color: Theme.withAlpha(Theme.background, "90")
                 border.width: 1
                 border.color: Theme.border
@@ -712,7 +712,7 @@ SettingsPage {
                                 required property var modelData
                                 width: parent.width
                                 height: 36
-                                radius: Theme.styledRadius(8, Theme.radiusSmall)
+                                radius: Theme.radiusSmall
                                 color: Theme.surfaceHover
                                 Text {
                                     anchors.left: parent.left
@@ -743,7 +743,7 @@ SettingsPage {
             Rectangle {
                 width: parent.width
                 implicitHeight: retentionReview.implicitHeight + Theme.spaceMd * 2
-                radius: Theme.styledRadius(10, Theme.radiusSmall)
+                radius: Theme.radiusSmall
                 color: root.retentionRemoveCount() > 0
                     ? Theme.withAlpha(Theme.danger, "18") : Theme.surfaceHover
                 Text {
@@ -798,7 +798,7 @@ SettingsPage {
                     required property var modelData
                     width: parent.width
                     height: 46
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: Theme.surfaceHover
 
                     Column {
@@ -885,7 +885,7 @@ SettingsPage {
             Rectangle {
                 width: parent.width
                 height: 250
-                radius: Theme.styledRadius(11, Theme.radiusSmall)
+                radius: Theme.radiusSmall
                 color: Theme.withAlpha(Theme.background, "90")
                 border.width: 1
                 border.color: Theme.border
@@ -911,7 +911,7 @@ SettingsPage {
                                 readonly property bool chosen: root.selectionContains(modelData.path)
                                 width: parent.width
                                 height: 34
-                                radius: Theme.styledRadius(8, Theme.radiusSmall)
+                                radius: Theme.radiusSmall
                                 color: chosen ? Theme.accentSoft
                                     : itemHover.hovered || activeFocus ? Theme.surfaceHover : "transparent"
                                 border.width: activeFocus ? 2 : 0
@@ -1069,7 +1069,7 @@ SettingsPage {
             Rectangle {
                 width: parent.width
                 implicitHeight: restoreReview.implicitHeight + Theme.spaceMd * 2
-                radius: Theme.styledRadius(10, Theme.radiusSmall)
+                radius: Theme.radiusSmall
                 color: root.conflictPolicy === "replace" ? Theme.withAlpha(Theme.danger, "18")
                     : Theme.surfaceHover
                 clip: true

@@ -38,7 +38,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: 34
         height: 34
-        radius: Theme.styledRadius(12, Theme.radiusMedium)
+        radius: Theme.radiusMedium
         color: root.active ? root.highlightColor : Theme.withAlpha(root.highlightColor, "2b")
 
         Text {

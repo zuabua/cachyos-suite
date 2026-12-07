@@ -22,14 +22,12 @@ ACTIVE_FILE = STATE_DIR / "palette.json"
 ACTIVE_STYLE_FILE = STATE_DIR / "style.json"
 GENERATED_DIR = STATE_DIR / "generated"
 USER_THEME_DIR = STATE_DIR / "themes"
-USER_STYLE_DIR = STATE_DIR / "styles"
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 BUILTIN_THEME_DIR = PROJECT_ROOT / "themes"
-BUILTIN_STYLE_DIR = PROJECT_ROOT / "styles"
+STYLE_FILE = PROJECT_ROOT / "styles" / "still.json"
 WALLPAPER_STATE = STATE_DIR / "wallpapers.json"
 HOST_ENV = STATE_DIR / "host.env"
 DEFAULT_THEME = "cozy-evening"
-DEFAULT_STYLE = "cozy"
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 HEX_ALPHA = re.compile(r"^[0-9a-fA-F]{2}$")
 THEME_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
@@ -86,15 +84,6 @@ STYLE_ALPHA_ROLES = (
 )
 STYLE_FONT_ROLES = ("fontFamily", "monoFamily", "terminalFamily")
 STYLE_FONT_FAMILY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._+-]{0,79}$")
-STYLE_BOOLEAN_ROLES = ("monochromeBar",)
-STYLE_TOKEN_DEFAULTS = {
-    "fontScale": 100,
-    "barFontScale": 100,
-    "bodyWeight": 400,
-    "mediumWeight": 500,
-    "strongWeight": 600,
-    "headingWeight": 600,
-}
 
 
 class ThemeError(RuntimeError):
@@ -182,7 +171,7 @@ def validate_style(value: object, source: str = "interface style") -> dict[str, 
         raise ThemeError(f"{source} has no token object")
     normalized: dict[str, object] = {}
     for token, bounds in STYLE_INTEGER_RANGES.items():
-        number = tokens.get(token, STYLE_TOKEN_DEFAULTS.get(token))
+        number = tokens.get(token)
         if isinstance(number, bool) or not isinstance(number, int) or not bounds[0] <= number <= bounds[1]:
             raise ThemeError(f"{source} has an invalid {token}")
         normalized[token] = number
@@ -192,15 +181,10 @@ def validate_style(value: object, source: str = "interface style") -> dict[str, 
             raise ThemeError(f"{source} has an invalid {token}")
         normalized[token] = alpha.lower()
     for token in STYLE_FONT_ROLES:
-        family = tokens.get(token, tokens.get("monoFamily") if token == "terminalFamily" else None)
+        family = tokens.get(token)
         if not isinstance(family, str) or not STYLE_FONT_FAMILY.fullmatch(family.strip()):
             raise ThemeError(f"{source} has an invalid {token}")
         normalized[token] = family.strip()
-    for token in STYLE_BOOLEAN_ROLES:
-        enabled = tokens.get(token)
-        if not isinstance(enabled, bool):
-            raise ThemeError(f"{source} has an invalid {token}")
-        normalized[token] = enabled
     bar_text = tokens.get("barTextOverride", "")
     if not isinstance(bar_text, str) or (bar_text and not HEX_COLOR.fullmatch(bar_text)):
         raise ThemeError(f"{source} has an invalid barTextOverride")
@@ -228,26 +212,14 @@ def discover_themes() -> dict[str, dict[str, object]]:
     return themes
 
 
-def discover_styles() -> dict[str, dict[str, object]]:
-    styles: dict[str, dict[str, object]] = {}
-    for directory in (BUILTIN_STYLE_DIR, USER_STYLE_DIR):
-        if not directory.is_dir():
-            continue
-        for path in sorted(directory.glob("*.json")):
-            try:
-                style = validate_style(read_json(path), str(path))
-            except ThemeError as error:
-                print(f"cozy-theme: {error}", file=sys.stderr)
-                continue
-            styles[str(style["id"])] = style
-    return styles
+def load_style() -> dict[str, object]:
+    return validate_style(read_json(STYLE_FILE), str(STYLE_FILE))
 
 
 def default_state() -> dict[str, object]:
     return {
         "mode": "manual",
         "selectedTheme": DEFAULT_THEME,
-        "selectedStyle": DEFAULT_STYLE,
         "automaticSource": "primary",
         "overrides": {},
         "generated": None,
@@ -262,6 +234,7 @@ def load_state() -> dict[str, object]:
         state = default_state()
     base = default_state()
     base.update(state)
+    base.pop("selectedStyle", None)  # Cozy once offered several interface styles.
     overrides = base.get("overrides")
     if not isinstance(overrides, dict):
         base["overrides"] = {}
@@ -410,8 +383,8 @@ def apply_theme(theme: dict[str, object], state: dict[str, object], source: str)
     return active
 
 
-def apply_style(style: dict[str, object]) -> dict[str, object]:
-    active = validate_style(style)
+def apply_style() -> dict[str, object]:
+    active = load_style()
     write_json(ACTIVE_STYLE_FILE, active)
     write_style_adapter(active["tokens"])
     return active
@@ -500,7 +473,6 @@ def write_style_adapter(tokens: object) -> None:
     radius_medium = int(tokens["radiusMedium"])
     radius_large = int(tokens["radiusLarge"])
     border_width = int(tokens["borderWidth"])
-    angular = bool(tokens["monochromeBar"])
     active_theme = read_json(ACTIVE_FILE, {})
     active_palette = active_theme.get("palette", {}) \
         if isinstance(active_theme, dict) else {}
@@ -514,9 +486,9 @@ def write_style_adapter(tokens: object) -> None:
     surface_alpha = str(tokens["surfaceAlpha"])
     raised_alpha = str(tokens["raisedAlpha"])
     # The lock screen should preserve a readable hint of the wallpaper even
-    # when the active desktop style otherwise uses fully opaque planes.
-    lock_surface_alpha = "b8" if angular else surface_alpha
-    lock_raised_alpha = "d8" if angular else raised_alpha
+    # though the desktop otherwise uses fully opaque planes.
+    lock_surface_alpha = "b8"
+    lock_raised_alpha = "d8"
     atomic_write(
         GENERATED_DIR / "hyprland-style.lua",
         "-- Generated by cozy-theme. Do not edit this file directly.\n"
@@ -542,8 +514,8 @@ def write_style_adapter(tokens: object) -> None:
         f"$cozyRadiusMedium = {radius_medium}\n"
         f"$cozyRadiusLarge = {radius_large}\n"
         f"$cozyBorderWidth = {border_width}\n"
-        f"$cozyShadowPasses = {0 if angular else 3}\n"
-        f"$cozyInputShadowPasses = {0 if angular else 1}\n"
+        "$cozyShadowPasses = 0\n"
+        "$cozyInputShadowPasses = 0\n"
         "$cozyDotsRounding = -1\n"
         f"$cozyLockSurface = rgba({surface[1:]}{lock_surface_alpha})\n"
         f"$cozyLockRaised = rgba({raised[1:]}{lock_raised_alpha})\n",
@@ -558,7 +530,7 @@ def write_style_adapter(tokens: object) -> None:
             "RadiusMedium": str(radius_medium),
             "RadiusLarge": str(radius_large),
             "BorderWidth": str(border_width),
-            "Angular": str(angular).lower(),
+            "Angular": "true",
             "Surface": f"#{surface_alpha}{surface[1:]}",
             "SurfaceRaised": f"#{raised_alpha}{raised[1:]}",
         }
@@ -615,18 +587,17 @@ def write_style_adapter(tokens: object) -> None:
 
 def write_adapters(palette: dict[str, str]) -> None:
     GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-    active_style = read_json(ACTIVE_STYLE_FILE, {})
-    active_tokens = active_style.get("tokens", {}) if isinstance(active_style, dict) else {}
-    interface_font = str(active_tokens.get("fontFamily", "Fira Sans"))
-    mono_font = str(active_tokens.get("monoFamily", "FiraCode Nerd Font"))
-    radius_small = int(active_tokens.get("radiusSmall", 10))
-    radius_medium = int(active_tokens.get("radiusMedium", 16))
-    radius_large = int(active_tokens.get("radiusLarge", 24))
-    border_width = int(active_tokens.get("borderWidth", 1))
-    angular = bool(active_tokens.get("monochromeBar", False))
-    surface_alpha = str(active_tokens.get("surfaceAlpha", "e6"))
-    raised_alpha = str(active_tokens.get("raisedAlpha", "f2"))
-    write_fuzzel_adapter(palette, active_tokens)
+    tokens = load_style()["tokens"]
+    assert isinstance(tokens, dict)
+    interface_font = tokens["fontFamily"]
+    mono_font = tokens["monoFamily"]
+    radius_small = tokens["radiusSmall"]
+    radius_medium = tokens["radiusMedium"]
+    radius_large = tokens["radiusLarge"]
+    border_width = tokens["borderWidth"]
+    surface_alpha = tokens["surfaceAlpha"]
+    raised_alpha = tokens["raisedAlpha"]
+    write_fuzzel_adapter(palette, tokens)
     kitty = f"""# Generated by cozy-theme. Do not edit this file directly.
 foreground {palette['text']}
 background {palette['background']}
@@ -705,7 +676,7 @@ RadiusSmall={radius_small}
 RadiusMedium={radius_medium}
 RadiusLarge={radius_large}
 BorderWidth={border_width}
-Angular={str(angular).lower()}
+Angular=true
 Background={palette['background']}
 Surface=#{surface_alpha}{palette['surface'][1:]}
 SurfaceRaised=#{raised_alpha}{palette['surfaceRaised'][1:]}
@@ -1581,18 +1552,6 @@ def activate_from_state(state: dict[str, object]) -> dict[str, object]:
     return apply_theme(theme, state, "manual")
 
 
-def activate_style_from_state(state: dict[str, object]) -> dict[str, object]:
-    styles = discover_styles()
-    selected = str(state.get("selectedStyle", DEFAULT_STYLE))
-    style = styles.get(selected) or styles.get(DEFAULT_STYLE)
-    if not style:
-        raise ThemeError("The Cozy interface-style fallback is missing")
-    if selected not in styles:
-        state["selectedStyle"] = DEFAULT_STYLE
-        save_state(state)
-    return apply_style(style)
-
-
 def output(value: object) -> None:
     print(json.dumps(value, separators=(",", ":")))
 
@@ -1601,19 +1560,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="cozy-theme")
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("list")
-    subparsers.add_parser("style-list")
     subparsers.add_parser("status")
     subparsers.add_parser("apply")
     mode_parser = subparsers.add_parser("mode")
     mode_parser.add_argument("mode", choices=("manual", "automatic"))
     set_parser = subparsers.add_parser("set")
     set_parser.add_argument("theme_id")
-    style_parser = subparsers.add_parser("style")
-    style_parser.add_argument("style_id")
-    style_import_parser = subparsers.add_parser("style-import")
-    style_import_parser.add_argument("path")
-    style_export_parser = subparsers.add_parser("style-export")
-    style_export_parser.add_argument("path")
     regenerate_parser = subparsers.add_parser("regenerate")
     regenerate_parser.add_argument("image", nargs="?")
     changed_parser = subparsers.add_parser("wallpaper-changed")
@@ -1634,18 +1586,15 @@ def main() -> int:
     state = load_state()
     if args.command == "list":
         output(list(discover_themes().values()))
-    elif args.command == "style-list":
-        styles = discover_styles().values()
-        output(sorted(styles, key=lambda item: (item["id"] != DEFAULT_STYLE, str(item["name"]))))
     elif args.command == "status":
         if not ACTIVE_FILE.is_file():
             activate_from_state(state)
         if not ACTIVE_STYLE_FILE.is_file():
-            activate_style_from_state(state)
-        output({"state": state, "active": read_json(ACTIVE_FILE), "style": read_json(ACTIVE_STYLE_FILE)})
+            apply_style()
+        output({"state": state, "active": read_json(ACTIVE_FILE)})
     elif args.command == "apply":
         active = activate_from_state(state)
-        activate_style_from_state(state)
+        apply_style()
         output(active)
     elif args.command == "mode":
         state["mode"] = args.mode
@@ -1664,25 +1613,6 @@ def main() -> int:
         state["selectedTheme"] = args.theme_id
         save_state(state)
         output(apply_theme(themes[args.theme_id], state, "manual"))
-    elif args.command == "style":
-        styles = discover_styles()
-        if args.style_id not in styles:
-            raise ThemeError(f"Unknown interface style: {args.style_id}")
-        state["selectedStyle"] = args.style_id
-        save_state(state)
-        output(apply_style(styles[args.style_id]))
-    elif args.command == "style-import":
-        source_path = Path(args.path).expanduser()
-        style = validate_style(read_json(source_path), str(source_path))
-        destination = USER_STYLE_DIR / f"{style['id']}.json"
-        write_json(destination, style)
-        output(style)
-    elif args.command == "style-export":
-        active_style = read_json(ACTIVE_STYLE_FILE) if ACTIVE_STYLE_FILE.is_file() else activate_style_from_state(state)
-        exported_style = validate_style(active_style, "active interface style")
-        destination = Path(args.path).expanduser()
-        write_json(destination, exported_style)
-        output({"exported": str(destination)})
     elif args.command == "regenerate":
         image = Path(args.image).expanduser() if args.image else selected_wallpaper()
         if not image:

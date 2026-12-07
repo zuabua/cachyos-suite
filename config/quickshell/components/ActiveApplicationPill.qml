@@ -21,8 +21,7 @@ Rectangle {
 
     implicitWidth: Math.min(maximumWidth, titleText.implicitWidth + Theme.spaceLg * 2)
     implicitHeight: 28
-    radius: Theme.styledRadius(14, Theme.radiusSmall)
-    color: hover.hovered && !Theme.monochromeBar ? Theme.surfaceHover : "transparent"
+    color: "transparent"
     clip: true
 
     Accessible.role: Accessible.StaticText
@@ -38,11 +37,10 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         elide: Text.ElideRight
         text: root.windowTitle
-        color: Theme.monochromeBar ? root.barTextColor : Theme.textMuted
+        color: root.barTextColor
         font.family: Theme.fontFamily
         font.pixelSize: Theme.barFontSize(11)
         font.weight: Theme.mediumWeight
     }
 
-    HoverHandler { id: hover }
 }

@@ -64,7 +64,7 @@ Rectangle {
         anchors.margins: Theme.spaceMd
         width: 34
         height: 34
-        radius: Theme.styledRadius(12, Theme.radiusMedium)
+        radius: Theme.radiusMedium
         color: root.critical ? Theme.accentSoft : Theme.surfaceHover
 
         Image {
@@ -194,7 +194,7 @@ Rectangle {
                 required property var modelData
                 width: Math.min(104, actionText.implicitWidth + Theme.spaceLg)
                 height: 24
-                radius: Theme.styledRadius(9, Theme.radiusSmall)
+                radius: Theme.radiusSmall
                 color: actionHover.hovered ? Theme.surfaceHover : Theme.accentSoft
 
                 Accessible.role: Accessible.Button

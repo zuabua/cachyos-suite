@@ -13,12 +13,6 @@ StatusPill {
 
     onQuietChanged: notificationCanvas.requestPaint()
 
-    Connections {
-        target: Theme
-        function onMonochromeBarChanged() { notificationCanvas.requestPaint(); }
-        function onTextMutedChanged() { notificationCanvas.requestPaint(); }
-        function onAccentChanged() { notificationCanvas.requestPaint(); }
-    }
     onBarTextColorChanged: notificationCanvas.requestPaint()
 
     implicitWidth: 28
@@ -36,8 +30,8 @@ StatusPill {
         onPaint: {
             const context = getContext("2d");
             context.reset();
-            context.strokeStyle = root.barStatusColor(root.quiet ? Theme.accent : Theme.textMuted);
-            context.fillStyle = root.barStatusColor(root.quiet ? Theme.accent : Theme.textMuted);
+            context.strokeStyle = root.barTextColor;
+            context.fillStyle = root.barTextColor;
             context.lineWidth = 1.5;
             context.lineCap = "round";
             context.beginPath();
@@ -62,7 +56,7 @@ StatusPill {
         width: 6
         height: 6
         radius: 3
-        color: root.barStatusColor(Theme.accent)
+        color: root.barTextColor
         border.width: 1
         border.color: Theme.surfaceRaised
         visible: root.unreadCount > 0
@@ -74,7 +68,7 @@ StatusPill {
         height: 1
         rotation: -42
         visible: root.quiet
-        color: root.barStatusColor(Theme.accent)
+        color: root.barTextColor
     }
 
 }

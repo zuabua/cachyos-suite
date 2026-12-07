@@ -108,6 +108,8 @@ def load_scene(path: Path) -> dict[str, Any]:
 
 def summary(scene: dict[str, Any]) -> str:
     windows = scene["windows"]
+    if scene.get("scope") == "workspace":
+        return f"{len(windows)} window{'' if len(windows) == 1 else 's'} · opens on this workspace"
     places = {(item["screen"], item["slot"]) for item in windows}
     return (f"{len(windows)} window{'' if len(windows) == 1 else 's'} · "
             f"{len(places)} workspace{'' if len(places) == 1 else 's'}")
@@ -323,6 +325,15 @@ def workspace_id(window: dict[str, Any]) -> int:
     return int(workspace.get("id", 0)) if isinstance(workspace, dict) else 0
 
 
+def focused_workspace(monitors: list[dict[str, Any]]) -> int:
+    for monitor in monitors:
+        if monitor.get("focused"):
+            active = int((monitor.get("activeWorkspace") or {}).get("id", 0))
+            if 1 <= active <= 10:
+                return active
+    raise SceneError("Switch to one of workspaces 1–10 first.")
+
+
 def monitor_area(monitor: dict[str, Any]) -> tuple[float, float, float, float]:
     scale = float(monitor.get("scale") or 1) or 1.0
     width, height = monitor["width"] / scale, monitor["height"] / scale
@@ -357,14 +368,16 @@ def relative_geometry(window: dict[str, Any], monitors: list[dict[str, Any]]) ->
 
 # ----------------------------------------------------------------------- save
 
-def capture(name: str) -> tuple[dict[str, Any], list[str]]:
+def capture(name: str, everything: bool) -> tuple[dict[str, Any], list[str]]:
     count = primary_count()
     monitors = hypr_list("monitors")
     entries = desktop_entries()
     terminals = Terminals()
     saved: list[dict[str, Any]] = []
     skipped: list[str] = []
-    windows = [item for item in windows_now() if 1 <= workspace_id(item) <= 10]
+    active = focused_workspace(monitors)
+    windows = [item for item in windows_now()
+               if (1 <= workspace_id(item) <= 10 if everything else workspace_id(item) == active)]
     windows.sort(key=lambda item: (workspace_id(item), bool(item.get("floating")),
                                    item["at"][0], item["at"][1]))
     for window in windows:
@@ -390,21 +403,21 @@ def capture(name: str) -> tuple[dict[str, Any], list[str]]:
                 entry["floating"] = geometry
         saved.append(entry)
     scene: dict[str, Any] = {"version": VERSION, "name": name, "windows": saved}
-    for monitor in monitors:
-        active = int((monitor.get("activeWorkspace") or {}).get("id", 0))
-        if monitor.get("focused") and 1 <= active <= 10:
-            scene["focus"] = dict(zip(("screen", "slot"), place_of(active, count)))
+    if everything:
+        scene["focus"] = dict(zip(("screen", "slot"), place_of(active, count)))
+    else:
+        scene["scope"] = "workspace"
     return scene, skipped
 
 
-def save(name: str, replace: bool) -> str:
+def save(name: str, replace: bool, everything: bool = False) -> str:
     name = clean_name(name)
     path = scene_path(name)
     if path.exists() and not replace:
         raise SceneError(f"A scene called “{name}” already exists. Use --replace to overwrite it.")
-    scene, skipped = capture(name)
+    scene, skipped = capture(name, everything)
     if not scene["windows"]:
-        raise SceneError("There are no open windows that can be saved.")
+        raise SceneError("There are no open windows here that can be saved.")
     if path.exists():
         # Scenes can be edited by hand, so keep the version being replaced.
         shutil.copy2(path, path.with_suffix(".json.bak"))
@@ -511,6 +524,8 @@ def open_scene(name: str) -> tuple[str, str, list[str]]:
 
 def restore(scene: dict[str, Any]) -> tuple[int, list[str]]:
     count = primary_count()
+    # Decide once, so switching workspace while it opens cannot split the scene.
+    here = focused_workspace(hypr_list("monitors")) if scene.get("scope") == "workspace" else 0
     problems: list[str] = []
     current = windows_now()
     terminals = Terminals()
@@ -520,7 +535,7 @@ def restore(scene: dict[str, Any]) -> tuple[int, list[str]]:
     claimed: set[str] = set()
     missing: list[tuple[dict[str, Any], int]] = []
     for entry in scene["windows"]:
-        target = workspace_for(entry["screen"], entry["slot"], count)
+        target = here or workspace_for(entry["screen"], entry["slot"], count)
         address = already_open(entry, target, current, claimed, folders)
         if address:
             claimed.add(address)
@@ -530,7 +545,7 @@ def restore(scene: dict[str, Any]) -> tuple[int, list[str]]:
     focus = scene.get("focus")
     if not valid_window({"class": "", **focus} if isinstance(focus, dict) else None):
         focus = scene["windows"][0] if scene["windows"] else None
-    if focus:
+    if focus and not here:
         # Go there first, so a later switch of workspace is never undone.
         target = workspace_for(focus["screen"], focus["slot"], count)
         hypr_dispatch(f'hl.dsp.focus({{ workspace = "{target}" }})')
@@ -570,12 +585,14 @@ def parser() -> argparse.ArgumentParser:
         prog="cozy-scene", description="Save the open windows and reopen them later")
     commands = result.add_subparsers(dest="command", required=True)
     commands.add_parser("list", help="print saved scenes as JSON")
-    for command, text in (("save", "save the open windows"), ("open", "open a scene"),
+    for command, text in (("save", "save the focused workspace"), ("open", "open a scene"),
                           ("delete", "delete a scene"), ("path", "print a scene's file")):
         item = commands.add_parser(command, help=text)
         item.add_argument("name")
         if command == "save":
             item.add_argument("--replace", action="store_true")
+            item.add_argument("--all", action="store_true",
+                              help="save every workspace instead of the focused one")
         if command in ("save", "open"):
             item.add_argument("--notify", action="store_true",
                               help="also report the outcome as a notification")
@@ -586,7 +603,7 @@ def run(arguments: argparse.Namespace) -> int:
     if arguments.command == "list":
         print(json.dumps({"scenes": list_scenes()}, ensure_ascii=False))
     elif arguments.command == "save":
-        message = save(arguments.name, arguments.replace)
+        message = save(arguments.name, arguments.replace, arguments.all)
         print(message)
         if arguments.notify:
             notify(f"Saved scene “{clean_name(arguments.name)}”", message)
@@ -603,7 +620,8 @@ def run(arguments: argparse.Namespace) -> int:
         if not path.is_file():
             raise SceneError(f"There is no scene called “{arguments.name}”.")
         if arguments.command == "delete":
-            path.unlink()
+            # Keep one copy so an accidental delete can be undone by hand.
+            os.replace(path, path.with_suffix(".json.bak"))
         else:
             print(path)
     return 0

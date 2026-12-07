@@ -25,40 +25,39 @@ QtObject {
     })
     property var palette: fallbackPalette
     readonly property var fallbackStyle: ({
-        "radiusSmall": 10,
-        "radiusMedium": 16,
-        "radiusLarge": 24,
-        "spaceXs": 4,
-        "spaceSm": 8,
-        "spaceMd": 12,
-        "spaceLg": 18,
-        "spaceXl": 24,
-        "barHeight": 34,
-        "barMargin": 5,
-        "windowTopInset": 0,
-        "animationFast": 80,
-        "animationNormal": 130,
-        "surfaceAlpha": "c9",
-        "raisedAlpha": "e2",
-        "frostedAlpha": "a8",
-        "frostedStrongAlpha": "d0",
-        "hoverAlpha": "d3",
-        "borderAlpha": "66",
+        "radiusSmall": 1,
+        "radiusMedium": 2,
+        "radiusLarge": 3,
+        "spaceXs": 3,
+        "spaceSm": 6,
+        "spaceMd": 10,
+        "spaceLg": 14,
+        "spaceXl": 20,
+        "barHeight": 28,
+        "barMargin": 0,
+        "windowTopInset": 28,
+        "animationFast": 0,
+        "animationNormal": 40,
+        "surfaceAlpha": "ff",
+        "raisedAlpha": "ff",
+        "frostedAlpha": "ff",
+        "frostedStrongAlpha": "ff",
+        "hoverAlpha": "ff",
+        "borderAlpha": "78",
         "borderWidth": 1,
-        "barIslandAlpha": "c9",
-        "barAccentAlpha": "ff",
-        "barIslandBorderWidth": 1,
-        "monochromeBar": false,
-        "fontFamily": "Fira Sans",
+        "barIslandAlpha": "00",
+        "barAccentAlpha": "32",
+        "barIslandBorderWidth": 0,
+        "fontFamily": "FiraCode Nerd Font",
         "monoFamily": "FiraCode Nerd Font",
-        "terminalFamily": "FiraCode Nerd Font",
+        "terminalFamily": "FiraCode Nerd Font Med",
         "fontScale": 100,
-        "barFontScale": 100,
-        "barTextOverride": "",
-        "bodyWeight": 400,
-        "mediumWeight": 500,
-        "strongWeight": 600,
-        "headingWeight": 600
+        "barFontScale": 112,
+        "barTextOverride": "#182124",
+        "bodyWeight": 500,
+        "mediumWeight": 600,
+        "strongWeight": 700,
+        "headingWeight": 700
     })
     property var interfaceStyle: fallbackStyle
 
@@ -99,15 +98,6 @@ QtObject {
         return value.length > 0 ? value : String(root.fallbackStyle[name]);
     }
 
-    function booleanToken(name) {
-        const value = root.interfaceStyle[name];
-        return typeof value === "boolean" ? value : Boolean(root.fallbackStyle[name]);
-    }
-
-    function barStatusColor(colorValue) {
-        return root.monochromeBar ? root.barText : colorValue;
-    }
-
     function fontSize(baseSize) {
         return Math.max(1, Math.round(Number(baseSize) * root.fontScale / 100));
     }
@@ -115,12 +105,6 @@ QtObject {
     function barFontSize(baseSize) {
         return Math.max(1, Math.round(Number(baseSize) * root.fontScale
             / 100 * root.barFontScale / 100));
-    }
-
-    // Existing styles keep their authored geometry byte-for-byte. Still alone
-    // substitutes the corresponding square-ish structural radius.
-    function styledRadius(defaultRadius, stillRadius) {
-        return root.monochromeBar ? stillRadius : defaultRadius;
     }
 
     property FileView paletteFile: FileView {
@@ -157,9 +141,7 @@ QtObject {
     readonly property color surfaceHover: withAlpha(palette.surfaceHover || fallbackPalette.surfaceHover, stringToken("hoverAlpha"))
     readonly property color border: withAlpha(palette.border || fallbackPalette.border, stringToken("borderAlpha"))
     readonly property color barIslandSurface: withAlpha(palette.surface || fallbackPalette.surface, stringToken("barIslandAlpha"))
-    readonly property color barAccent: monochromeBar
-        ? withAlpha(root.barText, stringToken("barAccentAlpha"))
-        : withAlpha(palette.accent || fallbackPalette.accent, stringToken("barAccentAlpha"))
+    readonly property color barAccent: withAlpha(root.barText, stringToken("barAccentAlpha"))
 
     readonly property color text: palette.text || fallbackPalette.text
     readonly property color textMuted: palette.textMuted || fallbackPalette.textMuted
@@ -196,8 +178,6 @@ QtObject {
     readonly property int animationNormal: numberToken("animationNormal")
     readonly property int borderWidth: numberToken("borderWidth")
     readonly property int barIslandBorderWidth: numberToken("barIslandBorderWidth")
-    readonly property bool monochromeBar: booleanToken("monochromeBar")
-    readonly property color barActiveText: monochromeBar ? barText : background
 
     readonly property string fontFamily: stringToken("fontFamily")
     readonly property string monoFamily: stringToken("monoFamily")

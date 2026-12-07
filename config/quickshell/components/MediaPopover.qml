@@ -224,7 +224,7 @@ PopupWindow {
                 Rectangle {
                     width: 104
                     height: 104
-                    radius: Theme.styledRadius(18, Theme.radiusMedium)
+                    radius: Theme.radiusMedium
                     color: Theme.surface
                     border.width: 1
                     border.color: Theme.border
@@ -306,7 +306,7 @@ PopupWindow {
 
                 Rectangle {
                     width: 42; height: 38
-                    radius: Theme.styledRadius(13, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: previousHover.hovered ? Theme.surfaceHover : "transparent"
                     opacity: root.player && root.player.canGoPrevious ? 1 : 0.35
                     Text { anchors.centerIn: parent; text: "◀│"; color: Theme.text; font.pixelSize: Theme.fontSize(14) }
@@ -316,7 +316,7 @@ PopupWindow {
 
                 Rectangle {
                     width: 48; height: 42
-                    radius: Theme.styledRadius(15, Theme.radiusMedium)
+                    radius: Theme.radiusMedium
                     color: Theme.accentSoft
                     border.width: 1
                     border.color: Theme.accentBorder
@@ -334,7 +334,7 @@ PopupWindow {
 
                 Rectangle {
                     width: 42; height: 38
-                    radius: Theme.styledRadius(13, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: nextHover.hovered ? Theme.surfaceHover : "transparent"
                     opacity: root.player && root.player.canGoNext ? 1 : 0.35
                     Text { anchors.centerIn: parent; text: "│▶"; color: Theme.text; font.pixelSize: Theme.fontSize(14) }
@@ -480,7 +480,7 @@ PopupWindow {
                         required property var modelData
                         width: parent.width
                         height: 30
-                        radius: Theme.styledRadius(10, Theme.radiusSmall)
+                        radius: Theme.radiusSmall
                         color: modelData === root.player ? Theme.accentSoft : playerHover.hovered ? Theme.surfaceHover : "transparent"
                         Text {
                             anchors.left: parent.left

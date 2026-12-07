@@ -112,18 +112,18 @@ without replacing the live desktop configuration.
 
 ### [`cozy-theme`](../bin/cozy-theme) — theme and style engine
 
-Separates color schemes from interface styles, validates imported files,
+Applies the interface style and color scheme, validates imported themes,
 generates wallpaper-derived palettes, and writes adapters for Quickshell,
 Hyprland, Kitty, tmux, fzf, Powerlevel10k, Yazi, Neovim, GTK, Hyprlock, icons,
 and SDDM. It then asks supported live clients to reload.
 
 - Normal caller: Appearance settings, wallpaper changes, startup, and repair.
-- Commands: `list`, `style-list`, `status`, `apply`, `mode manual|automatic`,
-  `set THEME`, `style STYLE`, `regenerate [IMAGE]`, `wallpaper-changed MONITOR
-  IMAGE`, color `override`/`clear-override`/`clear-overrides`, and theme/style
+- Commands: `list`, `status`, `apply`, `mode manual|automatic`,
+  `set THEME`, `regenerate [IMAGE]`, `wallpaper-changed MONITOR
+  IMAGE`, color `override`/`clear-override`/`clear-overrides`, and theme
   import/export commands.
-- State: `~/.config/cozy/{theme,palette,style}.json`, personal `themes/` and
-  `styles/`, and generated adapters under `~/.config/cozy/generated/`.
+- State: `~/.config/cozy/{theme,palette,style}.json`, personal `themes/`,
+  and generated adapters under `~/.config/cozy/generated/`.
 
 ### [`cozy-wallpaper`](../bin/cozy-wallpaper) — wallpaper catalog and assignment
 
@@ -228,18 +228,20 @@ commands.
 
 ### [`cozy-scene`](../bin/cozy-scene) — saved window layouts
 
-Saves the windows on workspaces 1–10 under a name and reopens them later.
-Opening starts only what is missing and never closes or moves a window that was
-already open. Places are stored as a primary/secondary screen plus a workspace
+Saves the focused workspace under a name and reopens it on whichever workspace
+is focused later. `save --all` instead saves workspaces 1–10 and returns each
+window to its own workspace. Opening starts only what is missing and never closes or moves a window that was
+already open. With `--all`, places are stored as a primary/secondary screen plus a workspace
 slot, and folders relative to home, so a scene also works on another machine.
 Terminals return to their folder and tmux session; running programs, browser
 tabs, and exact tiling splits are not captured. Hidden special workspaces are
 ignored.
 
 - Normal caller: the launcher (`Super+R`) and `cozy scene`.
-- Commands: `list`, `save NAME [--replace] [--notify]`, `open NAME [--notify]`,
+- Commands: `list`, `save NAME [--all] [--replace] [--notify]`, `open NAME [--notify]`,
   `delete NAME`, `path NAME`.
-- State: `~/.config/cozy/scenes/NAME.json`; replacing one keeps a `.json.bak`.
+- State: `~/.config/cozy/scenes/NAME.json`; replacing or deleting one keeps a
+  `.json.bak`.
   Give a window a `"command"` list to choose exactly what it runs, for example
   `["firefox", "--new-window", "https://example.com"]`. That command is executed
   as you, so only open scene files you trust.

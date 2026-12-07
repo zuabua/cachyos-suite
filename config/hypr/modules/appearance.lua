@@ -13,7 +13,7 @@ if theme_chunk then
   end
 end
 
-local interface_style = { rounding = 8, top_inset = 0 }
+local interface_style = { rounding = 0, top_inset = 28 }
 local style_chunk = loadfile(config_home .. "/cozy/generated/hyprland-style.lua")
 if style_chunk then
   local ok, generated = pcall(style_chunk)
@@ -86,42 +86,3 @@ hl.animation({ leaf = "specialWorkspace", enabled = true, speed = 2, bezier = "o
 hl.animation({ leaf = "layers", enabled = true, speed = 1, bezier = "expoOut", style = "fade" })
 hl.animation({ leaf = "layersIn", enabled = true, speed = 1, bezier = "expoOut", style = "fade" })
 hl.animation({ leaf = "layersOut", enabled = true, speed = 1, bezier = "expoOut", style = "fade" })
-
-hl.layer_rule({
-  name = "cozy-shell-glass",
-  match = { namespace = "cozy-shell" },
-  blur = true,
-  blur_popups = true,
-  ignore_alpha = 0.18,
-})
-
-hl.layer_rule({
-  name = "cozy-launcher-glass",
-  match = { namespace = "cozy-launcher" },
-  blur = true,
-  blur_popups = true,
-  ignore_alpha = 0.18,
-})
-
-hl.layer_rule({
-  name = "cozy-clipboard-glass",
-  match = { namespace = "cozy-clipboard" },
-  blur = true,
-  blur_popups = true,
-  ignore_alpha = 0.18,
-})
-
-hl.layer_rule({
-  name = "cozy-wallpapers-glass",
-  match = { namespace = "cozy-wallpapers" },
-  blur = true,
-  blur_popups = true,
-  ignore_alpha = 0.18,
-})
-
-hl.layer_rule({
-  name = "cozy-osd-glass",
-  match = { namespace = "cozy-osd" },
-  blur = true,
-  ignore_alpha = 0.18,
-})

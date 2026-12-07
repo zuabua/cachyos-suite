@@ -7,7 +7,7 @@ GlassSurface {
     required property bool shown
     property bool animated: true
 
-    radius: Theme.styledRadius(28, Theme.radiusLarge)
+    radius: Theme.radiusLarge
     color: Theme.surfaceFrostedStrong
     scale: animated ? (shown ? 1 : 0.96) : 1
     opacity: animated ? (shown ? 1 : 0) : 1

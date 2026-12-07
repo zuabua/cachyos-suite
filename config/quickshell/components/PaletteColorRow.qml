@@ -28,7 +28,7 @@ Rectangle {
 
     width: 286
     height: 48
-    radius: Theme.styledRadius(11, Theme.radiusSmall)
+    radius: Theme.radiusSmall
     color: Theme.surfaceRaised
     border.width: root.overridden ? 1 : Theme.borderWidth
     border.color: root.overridden ? Theme.accentBorder : Theme.border
@@ -41,7 +41,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: 30
         height: 30
-        radius: Theme.styledRadius(9, Theme.radiusSmall)
+        radius: Theme.radiusSmall
         color: root.validHex(hexInput.text) ? hexInput.text : root.colorValue
         border.width: activeFocus ? 2 : 1
         border.color: activeFocus ? Theme.accentBorder : Theme.border
@@ -121,7 +121,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: 28
         height: 28
-        radius: Theme.styledRadius(9, Theme.radiusSmall)
+        radius: Theme.radiusSmall
         visible: root.overridden
         color: resetHover.hovered ? Theme.surfaceHover : "transparent"
         border.width: activeFocus ? 2 : 1

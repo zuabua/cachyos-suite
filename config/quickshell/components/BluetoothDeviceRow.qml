@@ -19,7 +19,7 @@ Rectangle {
 
     width: 270
     height: 48
-    radius: Theme.styledRadius(14, Theme.radiusMedium)
+    radius: Theme.radiusMedium
     color: hover.hovered ? Theme.surfaceHover : "transparent"
     border.width: device.connected && operationLabel.length === 0 ? 1 : 0
     border.color: Theme.accentBorder
@@ -31,7 +31,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: 32
         height: 32
-        radius: Theme.styledRadius(11, Theme.radiusSmall)
+        radius: Theme.radiusSmall
         color: root.device.connected && root.operationLabel.length === 0
             ? Theme.accentSoft : Theme.surface
 

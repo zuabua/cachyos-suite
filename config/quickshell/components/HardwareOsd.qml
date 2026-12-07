@@ -61,8 +61,8 @@ PanelWindow {
     exclusiveZone: 0
     color: "transparent"
     visible: false
-    mask: Region { item: surface; radius: Theme.styledRadius(18, Theme.radiusMedium) }
-    WlrLayershell.namespace: Theme.monochromeBar ? "cozy-osd-flat" : "cozy-osd"
+    mask: Region { item: surface; radius: Theme.radiusMedium }
+    WlrLayershell.namespace: "cozy-osd-flat"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
@@ -75,7 +75,7 @@ PanelWindow {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 56
         height: 82
-        radius: Theme.styledRadius(18, Theme.radiusMedium)
+        radius: Theme.radiusMedium
         color: Theme.surfaceFrostedStrong
         opacity: root.presented ? 1 : 0
         scale: root.presented ? 1 : 0.96
@@ -96,7 +96,7 @@ PanelWindow {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 42
                 height: 42
-                radius: Theme.styledRadius(14, Theme.radiusMedium)
+                radius: Theme.radiusMedium
                 color: root.muted ? Theme.accentSoft : Theme.surfaceHover
 
                 Text {

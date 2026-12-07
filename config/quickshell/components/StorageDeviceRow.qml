@@ -11,7 +11,7 @@ Rectangle {
     signal ejectRequested()
 
     implicitHeight: 82
-    radius: Theme.styledRadius(13, Theme.radiusMedium)
+    radius: Theme.radiusMedium
     color: Theme.surface
     border.width: 1
     border.color: Theme.border
@@ -23,7 +23,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: 36
         height: 36
-        radius: Theme.styledRadius(11, Theme.radiusSmall)
+        radius: Theme.radiusSmall
         color: Theme.accentSoft
 
         Text {

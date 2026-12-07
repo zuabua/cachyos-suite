@@ -21,7 +21,7 @@ Rectangle {
     }
 
     implicitHeight: label.length > 0 ? 48 : 36
-    radius: Theme.styledRadius(11, Theme.radiusSmall)
+    radius: Theme.radiusSmall
     color: Theme.surface
     border.width: 1
     border.color: input.activeFocus ? Theme.accentBorder : Theme.border

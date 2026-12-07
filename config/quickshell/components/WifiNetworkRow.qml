@@ -16,7 +16,7 @@ Rectangle {
 
     width: 270
     height: 48
-    radius: Theme.styledRadius(14, Theme.radiusMedium)
+    radius: Theme.radiusMedium
     color: hover.hovered ? Theme.surfaceHover : "transparent"
     border.width: network.connected ? 1 : 0
     border.color: Theme.accentBorder

@@ -118,8 +118,7 @@ PanelWindow {
     exclusiveZone: 0
     color: "#720d0b0c"
     visible: false
-    WlrLayershell.namespace: Theme.monochromeBar
-        ? "cozy-clipboard-flat" : "cozy-clipboard"
+    WlrLayershell.namespace: "cozy-clipboard-flat"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
@@ -204,7 +203,7 @@ PanelWindow {
             Rectangle {
                 width: parent.width
                 height: 54
-                radius: Theme.styledRadius(18, Theme.radiusMedium)
+                radius: Theme.radiusMedium
                 color: Theme.surface
                 border.width: 1
                 border.color: searchInput.activeFocus ? Theme.accentBorder : Theme.border
@@ -382,7 +381,7 @@ PanelWindow {
                         Rectangle {
                             width: parent.width
                             height: parent.height - 28 - Theme.spaceSm
-                            radius: Theme.styledRadius(12, Theme.radiusSmall)
+                            radius: Theme.radiusSmall
                             color: Theme.withAlpha(Theme.background, "70")
 
                             Image {

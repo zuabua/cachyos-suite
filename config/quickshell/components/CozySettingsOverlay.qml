@@ -74,10 +74,7 @@ PanelWindow {
     ]
     readonly property var visiblePaletteRoles: {
         const roles = root.paletteRoles.slice();
-        const palette = root.themeController.activePalette || {};
-        const tokens = root.themeController.activeStyleTokens || {};
-        if (palette.barText || tokens.monochromeBar)
-            roles.push({ "role": "barText", "label": "Floating bar text" });
+        roles.push({ "role": "barText", "label": "Floating bar text" });
         return roles;
     }
     readonly property var contrastProblems: paletteContrastProblems()
@@ -202,7 +199,7 @@ PanelWindow {
     exclusiveZone: 0
     color: "#780d0b0c"
     visible: false
-    WlrLayershell.namespace: Theme.monochromeBar ? "cozy-settings-flat" : "cozy-settings"
+    WlrLayershell.namespace: "cozy-settings-flat"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
@@ -221,7 +218,7 @@ PanelWindow {
         anchors.centerIn: parent
         width: Math.min(1020, parent.width - 56)
         height: Math.min(720, parent.height - 80)
-        radius: Theme.styledRadius(28, Theme.radiusLarge)
+        radius: Theme.radiusLarge
         color: Theme.surfaceFrostedStrong
         scale: root.visible ? 1 : 0.97
         opacity: root.visible ? 1 : 0
@@ -284,7 +281,7 @@ PanelWindow {
                     Rectangle {
                         width: parent.width
                         height: 40
-                        radius: Theme.styledRadius(13, Theme.radiusSmall)
+                        radius: Theme.radiusSmall
                         color: Theme.surface
                         border.width: 1
                         border.color: settingsSearch.activeFocus ? Theme.accentBorder : Theme.border
@@ -428,7 +425,7 @@ PanelWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 32
                             height: 32
-                            radius: Theme.styledRadius(11, Theme.radiusSmall)
+                            radius: Theme.radiusSmall
                             color: closeHover.hovered || activeFocus ? Theme.surfaceHover : "transparent"
                             border.width: activeFocus ? 2 : 0
                             border.color: Theme.accentBorder
@@ -546,29 +543,6 @@ PanelWindow {
             }
             SettingsCard {
                 width: parent.width
-                title: "Interface style"
-                description: "Change the shell's shape, spacing, glass, borders, typography, and motion independently from its colors."
-
-                Column {
-                    width: parent.width
-                    spacing: Theme.spaceXs
-
-                    Repeater {
-                        model: root.themeController.styles
-                        StyleRow {
-                            required property var modelData
-                            width: parent.width
-                            styleData: modelData
-                            selected: root.themeController.selectedStyle === modelData.id
-                            available: !root.themeController.busy
-                            onActivated: root.themeController.setStyle(modelData.id)
-                        }
-                    }
-                }
-            }
-
-            SettingsCard {
-                width: parent.width
                 title: "Wallpaper-derived color"
                 description: "Follow the primary wallpaper automatically, or keep a manual palette."
 
@@ -616,7 +590,7 @@ PanelWindow {
                 Rectangle {
                     width: parent.width
                     height: contrastColumn.implicitHeight + Theme.spaceMd * 2
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: root.contrastProblems.length > 0
                         ? Theme.withAlpha(Theme.warning, "18") : Theme.withAlpha(Theme.sage, "12")
                     border.width: 1
@@ -696,7 +670,6 @@ PanelWindow {
 
             SettingsCard {
                 width: parent.width
-                visible: Boolean((root.themeController.activeStyleTokens || {}).monochromeBar)
                 title: "Floating bar contrast"
                 description: "Automatic samples the top of each display’s wallpaper. Choose a fixed text tone when an image needs a manual correction."
 
@@ -1055,7 +1028,7 @@ PanelWindow {
                             required property var modelData
                             width: parent.width
                             height: 34
-                            radius: Theme.styledRadius(10, Theme.radiusSmall)
+                            radius: Theme.radiusSmall
                             color: Theme.withAlpha(Theme.surfaceHover, "70")
                             Text {
                                 anchors.left: parent.left; anchors.leftMargin: Theme.spaceMd; anchors.verticalCenter: parent.verticalCenter
@@ -1091,7 +1064,7 @@ PanelWindow {
                             required property var modelData
                             width: parent.width
                             height: 48
-                            radius: Theme.styledRadius(12, Theme.radiusMedium)
+                            radius: Theme.radiusMedium
                             color: Theme.withAlpha(Theme.surfaceHover, "70")
 
                             Text {
@@ -1514,7 +1487,7 @@ PanelWindow {
                             required property string modelData
                             width: (parent.width - Theme.spaceSm) / 2
                             height: 34
-                            radius: Theme.styledRadius(11, Theme.radiusSmall)
+                            radius: Theme.radiusSmall
                             color: Theme.withAlpha(Theme.surfaceHover, "70")
 
                             Text {
@@ -1623,7 +1596,7 @@ PanelWindow {
                             required property var modelData
                             width: parent.width
                             height: 42
-                            radius: Theme.styledRadius(12, Theme.radiusMedium)
+                            radius: Theme.radiusMedium
                             color: Theme.withAlpha(Theme.surfaceHover, "70")
                             Text {
                                 anchors.left: parent.left
@@ -1885,7 +1858,7 @@ PanelWindow {
                     width: parent.width
                     height: Math.min(240, Math.max(72, doctorText.implicitHeight + Theme.spaceMd * 2))
                     visible: root.systemController.doctorOutput.length > 0
-                    radius: Theme.styledRadius(12, Theme.radiusMedium)
+                    radius: Theme.radiusMedium
                     color: Theme.withAlpha(Theme.background, "90")
                     clip: true
 

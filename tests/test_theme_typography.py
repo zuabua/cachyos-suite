@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from unittest import mock
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -37,45 +41,45 @@ class ThemeTypographyTests(unittest.TestCase):
     def generated(self) -> Path:
         return self.root / "config" / "cozy" / "generated"
 
-    def test_every_builtin_style_generates_matching_application_typography(self) -> None:
-        initial = self.run_theme("apply")
-        self.assertEqual(initial.returncode, 0, initial.stderr)
-        for style_id in ("cozy", "clean", "soft", "still"):
-            with self.subTest(style=style_id):
-                result = self.run_theme("style", style_id)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                style = json.loads(result.stdout)
-                tokens = style["tokens"]
-                self.assertIn(tokens["fontScale"], range(90, 111))
-                kitty = (self.generated / "kitty-font.conf").read_text(encoding="utf-8")
-                gtk = (self.generated / "gtk-typography.css").read_text(encoding="utf-8")
-                lock = (self.generated / "hyprlock-style.conf").read_text(encoding="utf-8")
-                sddm = (self.generated / "sddm-theme.conf").read_text(encoding="utf-8")
-                fuzzel = (self.generated / "fuzzel.ini").read_text(encoding="utf-8")
-                self.assertIn(f"font_family {tokens['terminalFamily']}", kitty)
-                self.assertIn(f'font-family: "{tokens["fontFamily"]}"', gtk)
-                self.assertIn(f"$cozyFont = {tokens['fontFamily']}", lock)
-                self.assertIn(f"$cozyMonoFont = {tokens['monoFamily']}", lock)
-                self.assertIn(f"$cozyRadiusLarge = {tokens['radiusLarge']}", lock)
-                self.assertIn("$cozyDotsRounding = -1", lock)
-                self.assertIn(f"Font={tokens['fontFamily']}", sddm)
-                self.assertIn(f"MonoFont={tokens['monoFamily']}", sddm)
-                self.assertIn(f"font={tokens['fontFamily']}:", fuzzel)
-                self.assertIn(f"radius={tokens['radiusMedium']}", fuzzel)
-                self.assertIn(f"selection-radius={tokens['radiusSmall']}", fuzzel)
-                checked = subprocess.run(
-                    ["fuzzel", "--config", str(self.generated / "fuzzel.ini"), "--check-config"],
-                    text=True, capture_output=True, check=False, timeout=10,
-                )
-                self.assertEqual(checked.returncode, 0, checked.stderr)
-                self.assertIn(f"RadiusLarge={tokens['radiusLarge']}", sddm)
-                self.assertIn(
-                    f"Angular={str(tokens['monochromeBar']).lower()}", sddm
-                )
-                self.assertRegex(
-                    sddm,
-                    rf"(?m)^Surface=#{tokens['surfaceAlpha']}[0-9a-f]{{6}}$",
-                )
+    def test_style_generates_matching_application_typography(self) -> None:
+        # A machine that last used a removed style must land on the current one.
+        state = self.root / "config" / "cozy" / "theme.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps({"mode": "manual", "selectedTheme": "cozy-evening",
+                                     "selectedStyle": "soft"}), encoding="utf-8")
+        result = self.run_theme("apply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        active = json.loads((state.parent / "style.json").read_text(encoding="utf-8"))
+        tokens = active["tokens"]
+        self.assertEqual(active["id"], "still")
+        self.assertIn(tokens["fontScale"], range(90, 111))
+        kitty = (self.generated / "kitty-font.conf").read_text(encoding="utf-8")
+        gtk = (self.generated / "gtk-typography.css").read_text(encoding="utf-8")
+        lock = (self.generated / "hyprlock-style.conf").read_text(encoding="utf-8")
+        sddm = (self.generated / "sddm-theme.conf").read_text(encoding="utf-8")
+        fuzzel = (self.generated / "fuzzel.ini").read_text(encoding="utf-8")
+        self.assertIn(f"font_family {tokens['terminalFamily']}", kitty)
+        self.assertIn(f'font-family: "{tokens["fontFamily"]}"', gtk)
+        self.assertIn(f"$cozyFont = {tokens['fontFamily']}", lock)
+        self.assertIn(f"$cozyMonoFont = {tokens['monoFamily']}", lock)
+        self.assertIn(f"$cozyRadiusLarge = {tokens['radiusLarge']}", lock)
+        self.assertIn("$cozyDotsRounding = -1", lock)
+        self.assertIn(f"Font={tokens['fontFamily']}", sddm)
+        self.assertIn(f"MonoFont={tokens['monoFamily']}", sddm)
+        self.assertIn(f"font={tokens['fontFamily']}:", fuzzel)
+        self.assertIn(f"radius={tokens['radiusMedium']}", fuzzel)
+        self.assertIn(f"selection-radius={tokens['radiusSmall']}", fuzzel)
+        checked = subprocess.run(
+            ["fuzzel", "--config", str(self.generated / "fuzzel.ini"), "--check-config"],
+            text=True, capture_output=True, check=False, timeout=10,
+        )
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.assertIn(f"RadiusLarge={tokens['radiusLarge']}", sddm)
+        self.assertIn("Angular=true", sddm)
+        self.assertRegex(
+            sddm,
+            rf"(?m)^Surface=#{tokens['surfaceAlpha']}[0-9a-f]{{6}}$",
+        )
 
     def test_authentication_screens_consume_generated_style_geometry(self) -> None:
         lockscreen = (PROJECT_ROOT / "config" / "hypr" / "hyprlock.conf").read_text(
@@ -102,41 +106,17 @@ class ThemeTypographyTests(unittest.TestCase):
                 source = (components / name).read_text(encoding="utf-8")
                 self.assertNotIn("ToolTip.", source)
 
-    def test_legacy_personal_style_receives_safe_typography_defaults(self) -> None:
-        style = json.loads((STYLE_DIR / "cozy.json").read_text(encoding="utf-8"))
-        style["id"] = "legacy-style"
-        style["name"] = "Legacy Style"
-        for token in (
-            "fontScale", "barFontScale", "bodyWeight", "mediumWeight",
-            "strongWeight", "headingWeight"
-        ):
-            style["tokens"].pop(token, None)
-        style["tokens"].pop("terminalFamily")
-        source = self.root / "legacy.json"
-        source.write_text(json.dumps(style), encoding="utf-8")
-        imported = self.run_theme("style-import", str(source))
-        self.assertEqual(imported.returncode, 0, imported.stderr)
-        normalized = json.loads(imported.stdout)["tokens"]
-        self.assertEqual(normalized["fontScale"], 100)
-        self.assertEqual(normalized["barFontScale"], 100)
-        self.assertEqual(normalized["barTextOverride"], "")
-        self.assertEqual(normalized["bodyWeight"], 400)
-        self.assertEqual(normalized["headingWeight"], 600)
-        self.assertEqual(normalized["terminalFamily"], normalized["monoFamily"])
-
     def test_font_names_cannot_inject_generated_configuration(self) -> None:
-        style = json.loads((STYLE_DIR / "cozy.json").read_text(encoding="utf-8"))
-        style["id"] = "unsafe-font"
+        loader = SourceFileLoader("cozy_theme", str(THEME_HELPER))
+        module = importlib.util.module_from_spec(
+            importlib.util.spec_from_loader("cozy_theme", loader)
+        )
+        with mock.patch.object(sys, "dont_write_bytecode", True):
+            loader.exec_module(module)
+        style = json.loads((STYLE_DIR / "still.json").read_text(encoding="utf-8"))
         style["tokens"]["fontFamily"] = 'Fira Sans"; color: red'
-        source = self.root / "unsafe.json"
-        source.write_text(json.dumps(style), encoding="utf-8")
-        result = self.run_theme("style-import", str(source))
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("invalid fontFamily", result.stderr)
-        self.assertNotIn("color: red", "".join(
-            path.read_text(encoding="utf-8", errors="replace")
-            for path in self.generated.glob("*") if path.is_file()
-        ))
+        with self.assertRaisesRegex(module.ThemeError, "invalid fontFamily"):
+            module.validate_style(style)
 
     def test_generated_typography_is_linked_beside_each_gtk_stylesheet(self) -> None:
         bootstrap = (PROJECT_ROOT / "install" / "bootstrap.sh").read_text(

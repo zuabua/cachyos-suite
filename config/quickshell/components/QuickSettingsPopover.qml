@@ -1037,7 +1037,7 @@ PopupWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 30
                     height: 30
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: settingsHover.hovered ? Theme.surfaceHover : "transparent"
 
                     Text {
@@ -1228,7 +1228,7 @@ PopupWindow {
                         required property var modelData
                         width: 78
                         height: 30
-                        radius: Theme.styledRadius(11, Theme.radiusSmall)
+                        radius: Theme.radiusSmall
                         color: actionHover.hovered && modelData.available ? Theme.surfaceHover : "transparent"
                         opacity: modelData.available ? 1 : 0.45
 
@@ -1276,7 +1276,7 @@ PopupWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 30
                     height: 30
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: brightnessBackHover.hovered ? Theme.surfaceHover : "transparent"
                     Text { anchors.centerIn: parent; text: "‹"; color: Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(20) }
                     HoverHandler { id: brightnessBackHover }
@@ -1297,7 +1297,7 @@ PopupWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 30
                     height: 30
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: brightnessRefreshHover.hovered ? Theme.surfaceHover : "transparent"
                     Text { anchors.centerIn: parent; text: "↻"; color: Theme.textMuted; font.family: Theme.monoFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(13) }
                     HoverHandler { id: brightnessRefreshHover }
@@ -1325,7 +1325,7 @@ PopupWindow {
                     Rectangle {
                         width: parent.width
                         height: 62
-                        radius: Theme.styledRadius(12, Theme.radiusMedium)
+                        radius: Theme.radiusMedium
                         color: Theme.surface
                         border.width: 1
                         border.color: Theme.border
@@ -1459,7 +1459,7 @@ PopupWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 30
                     height: 30
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: storageBackHover.hovered ? Theme.surfaceHover : "transparent"
                     Text { anchors.centerIn: parent; text: "‹"; color: Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(20) }
                     HoverHandler { id: storageBackHover }
@@ -1480,7 +1480,7 @@ PopupWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 30
                     height: 30
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: storageRefreshHover.hovered ? Theme.surfaceHover : "transparent"
                     Text { anchors.centerIn: parent; text: "↻"; color: Theme.textMuted; font.family: Theme.monoFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(13) }
                     HoverHandler { id: storageRefreshHover }
@@ -1514,7 +1514,7 @@ PopupWindow {
                 width: parent.width
                 height: root.storagePasswordVolume !== null ? 100 : 0
                 visible: root.storagePasswordVolume !== null
-                radius: Theme.styledRadius(13, Theme.radiusMedium)
+                radius: Theme.radiusMedium
                 color: Theme.surface
                 border.width: 1
                 border.color: Theme.border
@@ -1662,7 +1662,7 @@ PopupWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 30
                     height: 30
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: windowsBackHover.hovered ? Theme.surfaceHover : "transparent"
 
                     Text {
@@ -1759,7 +1759,7 @@ PopupWindow {
                         required property int index
                         width: 46
                         height: 30
-                        radius: Theme.styledRadius(10, Theme.radiusSmall)
+                        radius: Theme.radiusSmall
                         color: workspaceHover.hovered ? Theme.accentSoft : Theme.surface
                         border.width: 1
                         border.color: workspaceHover.hovered ? Theme.accentBorder : Theme.border
@@ -1814,7 +1814,7 @@ PopupWindow {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 30
                         height: 18
-                        radius: Theme.styledRadius(9, Theme.radiusSmall)
+                        radius: Theme.radiusSmall
                         color: root.windowRulesController.game ? Theme.warning : Theme.surfaceHover
 
                         Rectangle {
@@ -1856,7 +1856,7 @@ PopupWindow {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 30
                         height: 18
-                        radius: Theme.styledRadius(9, Theme.radiusSmall)
+                        radius: Theme.radiusSmall
                         color: root.windowRulesController.follow ? Theme.accent : Theme.surfaceHover
 
                         Rectangle {
@@ -1892,7 +1892,7 @@ PopupWindow {
                     required property var modelData
                     width: ListView.view.width
                     height: 34
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: Theme.surface
                     border.width: 1
                     border.color: Theme.border
@@ -1957,7 +1957,7 @@ PopupWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 30
                     height: 30
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: themeBackHover.hovered ? Theme.surfaceHover : "transparent"
 
                     Text {
@@ -2055,7 +2055,7 @@ PopupWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 44
                     height: 24
-                    radius: Theme.styledRadius(12, Theme.radiusMedium)
+                    radius: Theme.radiusMedium
                     color: root.themeController.mode === "automatic" ? Theme.accent : Theme.surfaceHover
                     border.width: 1
                     border.color: root.themeController.mode === "automatic" ? Theme.accentBorder : Theme.border
@@ -2063,7 +2063,7 @@ PopupWindow {
                     Rectangle {
                         width: 18
                         height: 18
-                        radius: Theme.styledRadius(9, Theme.radiusSmall)
+                        radius: Theme.radiusSmall
                         anchors.verticalCenter: parent.verticalCenter
                         x: root.themeController.mode === "automatic" ? parent.width - width - 3 : 3
                         color: root.themeController.mode === "automatic" ? Theme.background : Theme.textMuted
@@ -2169,7 +2169,7 @@ PopupWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 30
                     height: 30
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: backHover.hovered ? Theme.surfaceHover : "transparent"
 
                     Text {
@@ -2216,7 +2216,7 @@ PopupWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     width: !Networking.wifiHardwareEnabled ? 58 : 42
                     height: 24
-                    radius: Theme.styledRadius(12, Theme.radiusMedium)
+                    radius: Theme.radiusMedium
                     color: Theme.accentSoft
                     border.width: 1
                     border.color: Theme.accentBorder
@@ -2259,7 +2259,7 @@ PopupWindow {
                         width: parent.width
                         height: 38
                         visible: root.wifiController.available
-                        radius: Theme.styledRadius(12, Theme.radiusMedium)
+                        radius: Theme.radiusMedium
                         color: savedNetworksHover.hovered ? Theme.surfaceHover : "transparent"
 
                         Text {
@@ -2429,7 +2429,7 @@ PopupWindow {
                     anchors.bottomMargin: Theme.spaceSm
                     width: 62
                     height: 28
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: root.wifiPasswordValid() ? Theme.accent : Theme.surfaceHover
                     opacity: root.wifiPasswordValid() ? 1 : 0.5
 
@@ -2495,7 +2495,7 @@ PopupWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 30
                     height: 30
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: bluetoothBackHover.hovered ? Theme.surfaceHover : "transparent"
 
                     Text {
@@ -2542,7 +2542,7 @@ PopupWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     width: root.bluetoothAdapter === null ? 70 : 42
                     height: 24
-                    radius: Theme.styledRadius(12, Theme.radiusMedium)
+                    radius: Theme.radiusMedium
                     color: root.bluetoothAdapter !== null && root.bluetoothAdapter.enabled
                         ? Theme.accentSoft : Theme.surface
                     border.width: 1
@@ -2668,7 +2668,7 @@ PopupWindow {
 
                             Rectangle {
                                 width: 54; height: 24
-                                radius: Theme.styledRadius(9, Theme.radiusSmall)
+                                radius: Theme.radiusSmall
                                 color: cancelPairHover.hovered ? Theme.surfaceHover : "transparent"
                                 Text {
                                     anchors.centerIn: parent
@@ -2684,7 +2684,7 @@ PopupWindow {
 
                             Rectangle {
                                 width: 58; height: 24
-                                radius: Theme.styledRadius(9, Theme.radiusSmall)
+                                radius: Theme.radiusSmall
                                 color: Theme.accent
                                 opacity: root.bluetoothPromptType === "pin"
                                     || root.bluetoothPromptType === "passkey"
@@ -2715,7 +2715,7 @@ PopupWindow {
                         width: parent.width
                         height: 38
                         visible: root.pairedBluetoothDevices.length > 0
-                        radius: Theme.styledRadius(12, Theme.radiusMedium)
+                        radius: Theme.radiusMedium
                         color: pairedDevicesHover.hovered ? Theme.surfaceHover : "transparent"
 
                         Text {
@@ -2844,7 +2844,7 @@ PopupWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 30
                     height: 30
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: sessionBackHover.hovered ? Theme.surfaceHover : "transparent"
 
                     Text {
@@ -2900,7 +2900,7 @@ PopupWindow {
                         required property var modelData
                         width: 270
                         height: 48
-                        radius: Theme.styledRadius(12, Theme.radiusMedium)
+                        radius: Theme.radiusMedium
                         color: sessionChoiceHover.hovered ? Theme.surfaceHover : "transparent"
 
                         Column {
@@ -2981,7 +2981,7 @@ PopupWindow {
                             required property var modelData
                             width: 92
                             height: 34
-                            radius: Theme.styledRadius(11, Theme.radiusSmall)
+                            radius: Theme.radiusSmall
                             color: modelData.confirm ? Theme.accent : confirmationHover.hovered
                                 ? Theme.surfaceHover : Theme.surface
                             opacity: sessionCommand.running ? 0.5 : 1

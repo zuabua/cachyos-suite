@@ -161,7 +161,7 @@ PopupWindow {
                         Rectangle {
                             width: todayLabel.implicitWidth + Theme.spaceMd * 2
                             height: 30
-                            radius: Theme.styledRadius(10, Theme.radiusSmall)
+                            radius: Theme.radiusSmall
                             color: todayHover.hovered ? Theme.surfaceHover : "transparent"
 
                             Text {
@@ -187,7 +187,7 @@ PopupWindow {
                                 required property string modelData
                                 width: 30
                                 height: 30
-                                radius: Theme.styledRadius(10, Theme.radiusSmall)
+                                radius: Theme.radiusSmall
                                 color: monthHover.hovered ? Theme.surfaceHover : "transparent"
 
                                 Text {
@@ -242,7 +242,7 @@ PopupWindow {
 
                             width: 44
                             height: 32
-                            radius: Theme.styledRadius(11, Theme.radiusSmall)
+                            radius: Theme.radiusSmall
                             color: selected ? Theme.accent
                                 : dayHover.hovered && dayNumber > 0 ? Theme.surfaceHover : "transparent"
                             border.width: today && !selected ? 1 : 0
@@ -396,7 +396,7 @@ PopupWindow {
                                         required property var modelData
                                         width: eventList.width
                                         height: modelData.location ? 42 : 34
-                                        radius: Theme.styledRadius(10, Theme.radiusSmall)
+                                        radius: Theme.radiusSmall
                                         color: eventHover.hovered || (root.selectedAgendaEvent && root.selectedAgendaEvent.id === modelData.id)
                                             ? Theme.surfaceHover : "transparent"
 
@@ -470,7 +470,7 @@ PopupWindow {
                             visible: root.selectedAgendaEvent !== null
                             width: parent.width
                             implicitHeight: eventDetailColumn.implicitHeight + Theme.spaceMd * 2
-                            radius: Theme.styledRadius(10, Theme.radiusSmall)
+                            radius: Theme.radiusSmall
                             color: Theme.surfaceHover
 
                             Column {
@@ -552,7 +552,7 @@ PopupWindow {
                                     readonly property bool active: root.pomodoroController.phase === modelData.phase
                                     width: 70
                                     height: 26
-                                    radius: Theme.styledRadius(9, Theme.radiusSmall)
+                                    radius: Theme.radiusSmall
                                     color: active ? Theme.accentSoft : phaseHover.hovered ? Theme.surfaceHover : "transparent"
                                     border.width: active ? 1 : 0
                                     border.color: Theme.accentBorder
@@ -629,7 +629,7 @@ PopupWindow {
                                 Rectangle {
                                     width: 42
                                     height: 42
-                                    radius: Theme.styledRadius(14, Theme.radiusMedium)
+                                    radius: Theme.radiusMedium
                                     color: timerToggleHover.hovered ? Theme.sage : Theme.accent
 
                                     Text {
@@ -651,7 +651,7 @@ PopupWindow {
                                 Rectangle {
                                     width: 42
                                     height: 42
-                                    radius: Theme.styledRadius(14, Theme.radiusMedium)
+                                    radius: Theme.radiusMedium
                                     color: timerResetHover.hovered ? Theme.surfaceHover : "transparent"
                                     border.width: 1
                                     border.color: Theme.border

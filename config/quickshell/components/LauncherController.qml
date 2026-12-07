@@ -44,6 +44,11 @@ Item {
         calculateProcess.exec([root.helperPath, "calculate", expression]);
     }
 
+    function deleteScene(sceneId) {
+        if (!sceneDeleteProcess.running)
+            sceneDeleteProcess.exec([root.sceneHelperPath, "delete", sceneId]);
+    }
+
     function usage(applicationId) {
         return root.applications[applicationId] || ({ "count": 0, "last_used": 0 });
     }
@@ -105,6 +110,11 @@ Item {
                 catch (exception) { root.scenes = []; }
             }
         }
+    }
+
+    Process {
+        id: sceneDeleteProcess
+        onExited: sceneProcess.exec([root.sceneHelperPath, "list"])
     }
 
     Process {

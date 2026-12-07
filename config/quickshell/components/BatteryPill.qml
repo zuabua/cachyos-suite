@@ -23,7 +23,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: Theme.styledRadius(14, Theme.radiusSmall)
+        radius: Theme.radiusSmall
         color: hover.hovered ? Theme.surfaceHover : "transparent"
     }
 
@@ -45,8 +45,7 @@ Item {
                 radius: 3
                 color: "transparent"
                 border.width: 1
-                border.color: Theme.monochromeBar ? root.barTextColor
-                    : root.low ? Theme.danger : Theme.textMuted
+                border.color: root.barTextColor
 
                 Rectangle {
                     anchors.left: parent.left
@@ -55,15 +54,14 @@ Item {
                     width: Math.max(2, Math.round(12 * root.percentage / 100))
                     height: 6
                     radius: 2
-                    color: Theme.monochromeBar ? root.barTextColor
-                        : root.charging ? Theme.sage : root.low ? Theme.danger : Theme.accent
+                    color: root.barTextColor
                 }
 
                 Text {
                     anchors.centerIn: parent
                     visible: root.charging
                     text: "⚡"
-                    color: Theme.monochromeBar ? root.barTextColor : Theme.text
+                    color: root.barTextColor
                     font.pixelSize: Theme.fontSize(7)
                 }
             }
@@ -74,8 +72,7 @@ Item {
                 width: 2
                 height: 5
                 radius: 1
-                color: Theme.monochromeBar ? root.barTextColor
-                    : root.low ? Theme.danger : Theme.textMuted
+                color: root.barTextColor
             }
         }
 
@@ -84,8 +81,7 @@ Item {
             height: 14
             verticalAlignment: Text.AlignVCenter
             text: root.percentage + "%"
-            color: Theme.monochromeBar ? root.barTextColor
-                : root.low ? Theme.danger : Theme.textMuted
+            color: root.barTextColor
             font.family: Theme.monoFamily
             font.pixelSize: Theme.barFontSize(10)
             font.weight: Theme.mediumWeight
@@ -98,8 +94,7 @@ Item {
             visible: root.controller.showEstimate
                 && root.controller.estimateLabel.length > 0
             text: "· " + root.controller.estimateLabel
-            color: Theme.monochromeBar ? root.barTextColor
-                : root.low ? Theme.danger : Theme.textMuted
+            color: root.barTextColor
             opacity: 0.82
             font.family: Theme.monoFamily
             font.weight: Theme.bodyWeight

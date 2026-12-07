@@ -101,8 +101,7 @@ PanelWindow {
     exclusiveZone: 0
     color: "#720d0b0c"
     visible: false
-    WlrLayershell.namespace: Theme.monochromeBar
-        ? "cozy-wallpapers-flat" : "cozy-wallpapers"
+    WlrLayershell.namespace: "cozy-wallpapers-flat"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
@@ -136,7 +135,7 @@ PanelWindow {
         y: Math.round(parent.height * 0.1)
         width: Math.min(940, parent.width - 80)
         height: Math.min(650, parent.height - 120)
-        radius: Theme.styledRadius(26, Theme.radiusLarge)
+        radius: Theme.radiusLarge
         Column {
             anchors.fill: parent
             anchors.margins: Theme.spaceXl
@@ -164,7 +163,7 @@ PanelWindow {
                     Rectangle {
                         width: folderLabel.implicitWidth + Theme.spaceLg * 2
                         height: 30
-                        radius: Theme.styledRadius(10, Theme.radiusSmall)
+                        radius: Theme.radiusSmall
                         color: folderHover.hovered ? Theme.surfaceHover : Theme.surface
                         Text {
                             id: folderLabel
@@ -187,7 +186,7 @@ PanelWindow {
                     Rectangle {
                         width: 30
                         height: 30
-                        radius: Theme.styledRadius(10, Theme.radiusSmall)
+                        radius: Theme.radiusSmall
                         color: refreshHover.hovered ? Theme.surfaceHover : Theme.surface
                         Text {
                             anchors.centerIn: parent
@@ -216,7 +215,7 @@ PanelWindow {
                         readonly property bool active: root.selectedMonitorName === modelData.name
                         width: monitorLabel.implicitWidth + Theme.spaceLg * 2
                         height: 30
-                        radius: Theme.styledRadius(10, Theme.radiusSmall)
+                        radius: Theme.radiusSmall
                         color: active ? Theme.accentSoft : monitorHover.hovered ? Theme.surfaceHover : Theme.surface
                         border.width: active ? 1 : 0
                         border.color: Theme.accentBorder
@@ -244,7 +243,7 @@ PanelWindow {
                 Rectangle {
                     width: defaultLabel.implicitWidth + Theme.spaceLg * 2
                     height: 30
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: defaultHover.hovered ? Theme.surfaceHover : "transparent"
                     Text {
                         id: defaultLabel
@@ -268,7 +267,7 @@ PanelWindow {
             Rectangle {
                 width: parent.width
                 height: 44
-                radius: Theme.styledRadius(14, Theme.radiusMedium)
+                radius: Theme.radiusMedium
                 color: Theme.surface
                 border.width: 1
                 border.color: searchInput.activeFocus ? Theme.accentBorder : Theme.border

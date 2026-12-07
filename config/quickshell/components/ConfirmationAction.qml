@@ -37,7 +37,7 @@ Rectangle {
 
     implicitWidth: actionLabel.implicitWidth + Theme.spaceLg
     implicitHeight: 24
-    radius: Theme.styledRadius(9, Theme.radiusSmall)
+    radius: Theme.radiusSmall
     color: armed ? armedColor : actionHover.hovered || activeFocus ? hoverColor : idleColor
     border.width: activeFocus ? 2 : 0
     border.color: Theme.accentBorder

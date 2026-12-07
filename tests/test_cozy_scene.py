@@ -96,12 +96,19 @@ class SceneTests(unittest.TestCase):
 
     def test_save_refuses_to_overwrite_and_backs_up_when_replacing(self) -> None:
         self.use(FakeDesktop([window("0x1", "app", 2), window("0x2", "app", -98)]))
-        self.assertEqual(scene.save("Work", False), "1 window · 1 workspace")
+        self.assertEqual(scene.save("Work", False, True), "1 window · 1 workspace")
         with self.assertRaises(scene.SceneError):
             scene.save("work", False)
-        scene.save("work", True)
+        scene.save("work", True, True)
         self.assertTrue((self.root / "scenes" / "work.json.bak").is_file())
         self.assertEqual([item["id"] for item in scene.list_scenes()], ["work"])
+
+    def test_delete_hides_the_scene_but_keeps_a_copy(self) -> None:
+        self.use(FakeDesktop([window("0x1", "app", 1)]))
+        scene.save("Work", False)
+        scene.run(scene.parser().parse_args(["delete", "work"]))
+        self.assertEqual(scene.list_scenes(), [])
+        self.assertTrue((self.root / "scenes" / "work.json.bak").is_file())
 
     def test_open_launches_missing_windows_once_and_places_them(self) -> None:
         desktop = self.use(FakeDesktop([window("0x1", "app", 3)]))
@@ -111,6 +118,18 @@ class SceneTests(unittest.TestCase):
         launches = [item for item in desktop.dispatched if "exec_cmd" in item]
         self.assertEqual(launches, ['hl.dsp.exec_cmd("gtk-launch app", { workspace = "4 silent" })'])
         self.assertIn('workspace = "4", follow = false, window = "address:0x2"', desktop.dispatched[-1])
+
+    def test_default_scene_saves_and_opens_on_the_focused_workspace(self) -> None:
+        self.use(FakeDesktop([window("0x1", "app", 1), window("0x2", "app", 2)]))
+        self.assertIn("1 window ·", scene.save("Here", False))
+        saved = scene.load_scene(scene.scene_path("here"))
+        desktop = self.use(FakeDesktop([window("0x1", "app", 1)]))
+        patcher = mock.patch.object(scene, "focused_workspace", lambda _: 7)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.assertEqual(scene.restore(saved), (1, []))
+        self.assertIn('workspace = "7 silent"', desktop.dispatched[0])
+        self.assertFalse(any("hl.dsp.focus" in item for item in desktop.dispatched))
 
     def test_open_never_touches_existing_windows(self) -> None:
         desktop = self.use(FakeDesktop([window("0x1", "app", 1), window("0x9", "other", 1)]))

@@ -13,7 +13,7 @@ Rectangle {
     signal activated()
 
     height: 43
-    radius: Theme.styledRadius(11, Theme.radiusSmall)
+    radius: Theme.radiusSmall
     color: selected ? Theme.accentSoft : hover.hovered ? Theme.surfaceHover : "transparent"
     border.width: busy ? 1 : 0
     border.color: Theme.accentBorder

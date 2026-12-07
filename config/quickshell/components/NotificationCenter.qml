@@ -248,7 +248,7 @@ PopupWindow {
                     Rectangle {
                         anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
                         width: quietLabel.implicitWidth + Theme.spaceLg; height: 28
-                        radius: Theme.styledRadius(14, Theme.radiusSmall)
+                        radius: Theme.radiusSmall
                         color: root.notificationService.quiet ? Theme.accentSoft : Theme.surface
                         border.width: 1
                         border.color: root.notificationService.quiet ? Theme.accentBorder : Theme.border
@@ -303,7 +303,7 @@ PopupWindow {
                         Rectangle {
                             visible: entryDelegate.modelData.type === "group"
                             anchors.fill: parent
-                            radius: Theme.styledRadius(10, Theme.radiusSmall)
+                            radius: Theme.radiusSmall
                             color: entryDelegate.selected ? Theme.surfaceHover
                                 : groupHover.hovered ? Theme.surfaceHover : "transparent"
                             border.width: entryDelegate.selected ? 1 : 0; border.color: Theme.accentBorder

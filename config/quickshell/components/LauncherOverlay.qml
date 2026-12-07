@@ -15,6 +15,7 @@ PanelWindow {
     property var pendingResult: null
     property bool launchBusy: false
     property string launchError: ""
+    property string confirmDeleteId: ""
     property string processError: ""
     property bool launchDismissed: false
     readonly property int resultLimit: 7
@@ -48,6 +49,14 @@ PanelWindow {
         { "id": "game-mode", "title": "Use Gaming Mode", "detail": "Apply the low-overhead presentation", "keywords": "performance games", "icon": "applications-games-symbolic", "command": [root.controller.helperRoot + "/cozy-mode", "set", "game"] }
     ]
     readonly property var results: buildResults()
+    readonly property var selectedResult: results[selectedIndex] || null
+
+    onSelectedResultChanged: {
+        if (!selectedResult || selectedResult.sceneId !== confirmDeleteId)
+            confirmDeleteId = "";
+    }
+    onResultsChanged: selectedIndex = Math.max(0, Math.min(selectedIndex, results.length - 1))
+    onVisibleChanged: confirmDeleteId = ""
 
     function normalizeText(value) {
         return String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -235,22 +244,40 @@ PanelWindow {
                         "icon": "view-grid-symbolic", "hint": "scene", "detached": true,
                         "sceneId": scene.id, "score": score - 3 });
             });
+            const deleting = root.query.match(/^\s*delete scene(?:\s+(.*))?$/i);
+            if (deleting) {
+                const wanted = root.normalizeText((deleting[1] || "").trim());
+                root.controller.scenes.forEach(function(scene) {
+                    const score = root.genericScore({ "title": scene.name, "detail": "" }, wanted);
+                    if (score < 10000)
+                        values.push({ "kind": "scene-delete", "title": "Delete scene “" + scene.name + "”",
+                            "detail": scene.summary, "icon": "user-trash-symbolic", "hint": "delete",
+                            "sceneId": scene.id, "score": score - 20 });
+                });
+            } else if (needle.length > 0 && root.controller.scenes.length > 0) {
+                const score = root.genericScore({ "title": "Delete scene…", "detail": "",
+                    "keywords": "remove layout" }, needle);
+                if (score < 10000)
+                    values.push({ "kind": "scene-prompt", "title": "Delete scene…",
+                        "detail": "Choose a saved scene to remove", "icon": "user-trash-symbolic",
+                        "hint": "scene", "prompt": "delete scene ", "score": score + 3 });
+            }
             const saveName = root.sceneSaveName();
             if (saveName.length > 0) {
                 const replace = root.controller.scenes.some(function(scene) {
                     return scene.name.toLowerCase() === saveName.toLowerCase();
                 });
                 values.push({ "kind": "scene-save", "title": (replace ? "Replace scene “" : "Save scene “") + saveName + "”",
-                    "detail": replace ? "Overwrite it with the windows open now" : "Remember the windows open now",
+                    "detail": replace ? "Overwrite it with the windows on this workspace" : "Remember the windows on this workspace",
                     "icon": "document-save-symbolic", "hint": "save", "sceneName": saveName,
                     "replace": replace, "score": -20 });
-            } else {
+            } else if (!deleting) {
                 const score = root.genericScore({ "title": "Save scene…", "detail": "",
                     "keywords": "layout windows workspace" }, needle);
                 if (needle.length === 0 || score < 10000)
                     values.push({ "kind": "scene-prompt", "title": "Save scene…",
-                        "detail": "Remember the windows open now", "icon": "document-save-symbolic",
-                        "hint": "scene", "score": score + 2 });
+                        "detail": "Remember the windows on this workspace", "icon": "document-save-symbolic",
+                        "hint": "scene", "prompt": "save scene ", "score": score + 2 });
             }
         }
         const calculation = root.controller.calculation;
@@ -279,9 +306,13 @@ PanelWindow {
         if (!result || root.launchBusy)
             return;
         if (result.kind === "scene-prompt") {
-            root.query = "save scene ";
+            root.query = result.prompt;
             searchInput.forceActiveFocus();
             searchInput.cursorPosition = searchInput.text.length;
+            return;
+        }
+        if (result.kind === "scene-delete") {
+            root.controller.deleteScene(result.sceneId);
             return;
         }
         let command = [root.controller.helperPath, "execute"];
@@ -317,6 +348,19 @@ PanelWindow {
         if (result.detached === true)
             root.visible = false;
         launchProcess.exec(command);
+    }
+
+    function deleteSelectedScene() {
+        const result = root.selectedResult;
+        if (!result || result.kind !== "scene" || root.launchBusy)
+            return false;
+        if (root.confirmDeleteId !== result.sceneId) {
+            root.confirmDeleteId = result.sceneId;
+        } else {
+            root.confirmDeleteId = "";
+            root.controller.deleteScene(result.sceneId);
+        }
+        return true;
     }
 
     function launchSelected() {
@@ -361,8 +405,7 @@ PanelWindow {
     exclusiveZone: 0
     color: "#720d0b0c"
     visible: false
-    WlrLayershell.namespace: Theme.monochromeBar
-        ? "cozy-launcher-flat" : "cozy-launcher"
+    WlrLayershell.namespace: "cozy-launcher-flat"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
@@ -468,6 +511,9 @@ PanelWindow {
                         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                             root.launchSelected();
                             event.accepted = true;
+                        } else if (event.key === Qt.Key_Delete && searchInput.selectedText.length === 0
+                                && searchInput.cursorPosition === searchInput.text.length) {
+                            event.accepted = root.deleteSelectedScene();
                         } else if (event.key === Qt.Key_Tab) {
                             root.cycleMode(event.modifiers & Qt.ShiftModifier ? -1 : 1);
                             event.accepted = true;
@@ -581,7 +627,9 @@ PanelWindow {
                         required property var modelData
                         icon: modelData && modelData.icon ? String(modelData.icon) : ""
                         title: modelData && modelData.title ? String(modelData.title) : ""
-                        detail: modelData && modelData.detail ? String(modelData.detail) : ""
+                        detail: modelData && modelData.kind === "scene" && modelData.sceneId === root.confirmDeleteId
+                            ? "Press Delete again to remove this scene"
+                            : modelData && modelData.detail ? String(modelData.detail) : ""
                         hint: modelData && modelData.hint ? String(modelData.hint) : ""
                         selected: index === root.selectedIndex
                         onHighlighted: root.selectedIndex = index
@@ -609,6 +657,8 @@ PanelWindow {
             anchors.bottomMargin: Theme.spaceMd
             text: root.launchBusy ? "opening…"
                 : root.launchError.length > 0 ? "↵ retry   ↑↓ choose another   esc close"
+                : root.selectedResult && root.selectedResult.kind === "scene"
+                    ? "↑↓ move   tab category   ↵ open   del delete   esc close"
                 : "↑↓ move   tab category   ↵ open   esc close"
             color: Theme.textMuted
             opacity: 0.66

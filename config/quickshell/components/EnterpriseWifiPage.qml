@@ -139,7 +139,7 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 30
                 height: 30
-                radius: Theme.styledRadius(10, Theme.radiusSmall)
+                radius: Theme.radiusSmall
                 color: backHover.hovered ? Theme.surfaceHover : "transparent"
 
                 Text {
@@ -213,7 +213,7 @@ Item {
                             required property var modelData
                             width: (formColumn.width - Theme.spaceXs) / 2
                             height: 30
-                            radius: Theme.styledRadius(10, Theme.radiusSmall)
+                            radius: Theme.radiusSmall
                             opacity: root.securityMode === "suite-b-192"
                                 && modelData.value === "password" ? 0.4 : 1
                             color: root.auth === modelData.value ? Theme.accentSoft : Theme.surface
@@ -246,7 +246,7 @@ Item {
                             required property string modelData
                             width: (formColumn.width - Theme.spaceXs) / 2
                             height: 28
-                            radius: Theme.styledRadius(9, Theme.radiusSmall)
+                            radius: Theme.radiusSmall
                             color: root.eap === modelData.toLowerCase() ? Theme.surfaceHover : "transparent"
                             Text {
                                 anchors.centerIn: parent
@@ -280,7 +280,7 @@ Item {
                             required property string modelData
                             width: (formColumn.width - Theme.spaceXs) / 2
                             height: 28
-                            radius: Theme.styledRadius(9, Theme.radiusSmall)
+                            radius: Theme.radiusSmall
                             color: root.inner === modelData.toLowerCase() ? Theme.surfaceHover : "transparent"
                             Text { anchors.centerIn: parent; text: modelData; color: root.inner === modelData.toLowerCase() ? Theme.text : Theme.textMuted; font.family: Theme.monoFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(8) }
                             TapHandler { onTapped: root.inner = modelData.toLowerCase() }
@@ -293,7 +293,7 @@ Item {
                 Rectangle {
                     width: parent.width
                     height: 34
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: systemCaHover.hovered ? Theme.surfaceHover : Theme.surface
                     border.width: 1
                     border.color: Theme.border
@@ -310,7 +310,7 @@ Item {
                 Rectangle {
                     width: parent.width
                     height: 34
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: rememberHover.hovered ? Theme.surfaceHover : Theme.surface
                     border.width: 1
                     border.color: Theme.border
@@ -347,7 +347,7 @@ Item {
         Rectangle {
             width: parent.width
             height: 38
-            radius: Theme.styledRadius(11, Theme.radiusSmall)
+            radius: Theme.radiusSmall
             color: root.busy ? Theme.surfaceHover : Theme.accent
             opacity: root.busy ? 0.65 : 1
             Text {

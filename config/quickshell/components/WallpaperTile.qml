@@ -17,7 +17,7 @@ Rectangle {
         return parts.length > 0 ? parts[parts.length - 1] : path;
     }
 
-    radius: Theme.styledRadius(15, Theme.radiusMedium)
+    radius: Theme.radiusMedium
     color: Theme.surface
     border.width: selected ? 2 : hover.hovered ? 1 : 0
     border.color: selected ? Theme.accent : Theme.border

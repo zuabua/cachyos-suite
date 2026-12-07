@@ -14,7 +14,7 @@ Rectangle {
 
     implicitWidth: 112
     implicitHeight: detail.length > 0 ? 54 : 34
-    radius: Theme.styledRadius(12, Theme.radiusMedium)
+    radius: Theme.radiusMedium
     color: selected ? Theme.accentSoft
         : buttonHover.hovered || activeFocus ? Theme.surfaceHover : Theme.surface
     border.width: activeFocus ? 2 : 1

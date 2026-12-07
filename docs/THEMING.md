@@ -1,37 +1,23 @@
 # Theming Cozy
 
-Cozy treats color and interface character as independent choices:
+Cozy has one interface style, **Still**: flat planes, near-square geometry,
+monospaced type, and a bar that floats on the wallpaper. Color is chosen
+separately, either manually or from a wallpaper.
 
-- A **color scheme** supplies semantic colors used by the shell and supported
-  applications. It may be selected manually or generated from a wallpaper.
-- An **interface style** controls the shell's geometry, density, glass,
-  borders, font families, motion timing, and bar proportions.
+## Interface style
 
-This makes combinations such as **Clean + Forest Study** or **Soft + an
-automatic wallpaper palette** possible without duplicating either layer.
-
-## Interface styles
-
-Built-in packs live under `styles/`. Personal packs are copied to
-`~/.config/cozy/styles/` and override a built-in pack with the same ID. Start
-from an existing pack, give it a lowercase hyphenated ID, then install it:
-
-```bash
-cozy-theme style-import ./my-style.json
-cozy-theme style my-style
-```
+The style's geometry, density, type, and motion are defined in
+`styles/still.json`. After editing it, run `cozy-theme apply`.
 
 The required token groups are:
 
 - `radiusSmall`, `radiusMedium`, and `radiusLarge`
 - `spaceXs`, `spaceSm`, `spaceMd`, `spaceLg`, and `spaceXl`
 - `barHeight` and `barMargin`
-- `barFontScale` and optional `barTextOverride`, for style-specific bar
+- `barFontScale` and optional `barTextOverride`, for bar
   legibility without changing application typography or the selected palette
-- `barIslandAlpha`, `barAccentAlpha`, `barIslandBorderWidth`, and
-  `monochromeBar`, which control whether the bar reads as floating islands or
-  as one quiet line of information
-- `windowRounding`, which carries the selected interface geometry into tiled
+- `barIslandAlpha`, `barAccentAlpha`, and `barIslandBorderWidth`
+- `windowRounding`, which carries the interface geometry into tiled
   Hyprland windows
 - `windowTopInset`, which can leave wallpaper-backed breathing room for a
   zero-reservation floating bar without creating a layer-shell background
@@ -42,19 +28,9 @@ The required token groups are:
 - `fontScale`, `bodyWeight`, `mediumWeight`, `strongWeight`, and
   `headingWeight`
 
-The helper validates every field and rejects unsafe dimensions or incomplete
-packs before installation. The active normalized pack is written atomically to
-`~/.config/cozy/style.json`, which Quickshell watches for live changes.
-
-Built-in typography deliberately stays within `ttf-fira-sans` and
-`ttf-firacode-nerd`: Cozy uses balanced Fira Sans and FiraCode, Clean uses
-Fira Sans Condensed and FiraCode Mono, Soft pairs relaxed Fira Sans weights
-with the Retina terminal face, and Still uses weighted FiraCode throughout
-with the explicit Medium terminal face.
-Each profile also defines its own scale and semantic body, medium, strong, and
-heading weights. Style rows render a live `Aa`/`01` typography sample, making
-these differences visible before selection while keeping fresh installations
-reproducible.
+The helper validates every field and rejects unsafe dimensions. The normalized
+result is written atomically to `~/.config/cozy/style.json`, which Quickshell
+watches for live changes.
 
 Still adds a 112% bar-only text scale and a near-black neutral override. This
 keeps its wallpaper-backed labels crisp on bright OLED displays without
@@ -63,23 +39,14 @@ Appearance also provides Automatic, Dark text, and Light text contrast modes
 for the primary and secondary floating bars. Automatic samples the top 12% of
 each monitor's assigned wallpaper independently and selects the opposite text
 tone; an unreadable or unavailable sample safely falls back to Still's authored
-dark neutral. These modes affect the background-free Still bar only.
-
-Applying a style regenerates typography adapters for Kitty, GTK 3/4,
+dark neutral. 
+Applying the style regenerates typography adapters for Kitty, GTK 3/4,
 Hyprlock, and future SDDM installs in addition to updating Quickshell. Running
 Kitty and GTK 3 applications are prompted to refresh; existing GTK 4 and Qt
-applications may still need to be restarted. Personal style files created
-before these tokens existed remain compatible: missing scale and weight roles
-receive conservative defaults, and `terminalFamily` falls back to
-`monoFamily`.
+applications may still need to be restarted.
 
 The color schemes also include all four Catppuccin flavors: Latte, Frappé,
-Macchiato, and Mocha. Each remains independent of interface style.
-
-```bash
-cozy-theme style-list
-cozy-theme style-export ./current-style.json
-```
+Macchiato, and Mocha.
 
 ## Color schemes
 
@@ -96,7 +63,7 @@ cozy-theme export ./current-colors.json
 cozy-theme import ./my-colors.json
 ```
 
-Palette overrides remain independent from interface styles:
+Individual colors can be overridden:
 
 ```bash
 cozy-theme override accent '#c98b70'

@@ -11,7 +11,7 @@ Rectangle {
 
     width: 100
     height: 50
-    radius: Theme.styledRadius(13, Theme.radiusMedium)
+    radius: Theme.radiusMedium
     color: selected || hover.hovered ? Theme.surfaceHover : "transparent"
     border.width: selected ? 1 : 0
     border.color: Theme.accentBorder
@@ -23,7 +23,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         width: 34
         height: 34
-        radius: Theme.styledRadius(11, Theme.radiusSmall)
+        radius: Theme.radiusSmall
         color: root.entry.image ? Theme.accentSoft : Theme.surface
 
         Text {

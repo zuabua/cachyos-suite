@@ -12,13 +12,9 @@ Rectangle {
     readonly property bool hovered: pillHover.hovered
     signal activated()
 
-    function barStatusColor(colorValue) {
-        return Theme.monochromeBar ? root.barTextColor : colorValue;
-    }
-
     implicitWidth: 28
     implicitHeight: 28
-    radius: Theme.styledRadius(Math.round(height / 2), Theme.radiusSmall)
+    radius: Theme.radiusSmall
     color: hovered ? Theme.surfaceHover : "transparent"
     border.width: activeFocus ? 2 : 0
     border.color: Theme.accentBorder

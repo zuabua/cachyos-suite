@@ -51,8 +51,7 @@ PanelWindow {
     readonly property string layoutTarget: isPrimary ? "primary" : "secondary"
     readonly property string contrastMode: barLayoutController.contrastFor(layoutTarget)
     readonly property string wallpaperTone: wallpaperController.toneFor(modelData.name)
-    readonly property color resolvedBarText: !Theme.monochromeBar ? Theme.barText
-        : contrastMode === "light" ? Theme.barLightText
+    readonly property color resolvedBarText: contrastMode === "light" ? Theme.barLightText
         : contrastMode === "dark" ? Theme.barText
         : wallpaperTone === "dark" ? Theme.barLightText : Theme.barText
     readonly property int firstWorkspace: isPrimary ? 1 : setupController.primaryWorkspaceCount + 1
@@ -91,8 +90,6 @@ PanelWindow {
         : modeController.mode === "focus" ? 4 : 8
     readonly property int windowTopInset: modeController.mode === "game"
         ? 0 : Theme.windowTopInset
-    readonly property int reservedHeight: Theme.monochromeBar
-        ? 0 : Theme.barHeight + Theme.barMargin * 2
 
     function moduleVisible(moduleId) {
         return barLayoutController.isVisible(moduleId, layoutTarget);
@@ -120,14 +117,14 @@ PanelWindow {
     color: "transparent"
     surfaceFormat.opaque: false
     // Include Hyprland's top window gap in the surface so the visible islands
-    // are centered in all the space above tiled windows. Only reservedHeight
-    // contributes to exclusion, so this does not move the windows themselves.
+    // are centered in all the space above tiled windows. The bar reserves no
+    // space, so this does not move the windows themselves.
     implicitHeight: Math.max(Theme.barHeight,
-        reservedHeight + compositorTopGap + windowTopInset)
-    // Still overlays only its glyphs. It reserves no strip, so tiled windows
+        compositorTopGap + windowTopInset)
+    // The bar overlays only its glyphs. It reserves no strip, so tiled windows
     // and the wallpaper continue behind the bar exactly like the reference.
-    exclusiveZone: reservedHeight
-    exclusionMode: Theme.monochromeBar ? ExclusionMode.Ignore : ExclusionMode.Normal
+    exclusiveZone: 0
+    exclusionMode: ExclusionMode.Ignore
 
     mask: Region {
         Region {
@@ -154,10 +151,10 @@ PanelWindow {
         right: true
     }
 
-    // Still is a true text-on-wallpaper bar. Giving it a separate namespace
+    // This is a true text-on-wallpaper bar. Giving it a separate namespace
     // keeps the compositor's glass/blur rule away from the full-width layer;
     // only the actual labels and indicators remain visible.
-    WlrLayershell.namespace: Theme.monochromeBar ? "cozy-shell-quiet" : "cozy-shell"
+    WlrLayershell.namespace: "cozy-shell-quiet"
 
     Item {
         id: systemFallbackAnchor

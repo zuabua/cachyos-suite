@@ -85,9 +85,9 @@ owned or authorized hardware.
 ## Milestone 2 — Polish and adaptability
 
 - [x] Add Cozy and Focus modes.
-- [x] Add independent interface styles plus wallpaper-derived palettes, manual
+- [x] Add wallpaper-derived palettes, manual
       color schemes, and overrides.
-- [x] Give each interface style a complete typography profile and propagate it
+- [x] Give the interface style a complete typography profile and propagate it
       through the shell, Kitty, GTK, Hyprlock, and future SDDM installs.
 - [ ] Test contrast and blur across bright and dark wallpapers.
 - [x] Add multi-monitor hot-plug behavior and a usable single-monitor fallback.

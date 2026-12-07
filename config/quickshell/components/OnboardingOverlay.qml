@@ -192,7 +192,7 @@ PanelWindow {
 
                                 Rectangle {
                                     width: 86; height: 28
-                                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                                    radius: Theme.radiusSmall
                                     color: modelData.name === root.controller.primary
                                         ? Theme.accent : Theme.surfaceHover
                                     Text { anchors.centerIn: parent; text: "Primary"; color: modelData.name === root.controller.primary ? Theme.background : Theme.textMuted; font.pixelSize: Theme.fontSize(10) }
@@ -207,7 +207,7 @@ PanelWindow {
                                 }
                                 Rectangle {
                                     width: 92; height: 28
-                                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                                    radius: Theme.radiusSmall
                                     color: modelData.name === root.controller.secondary ? Theme.sage : Theme.surfaceHover
                                     Text { anchors.centerIn: parent; text: "Secondary"; color: modelData.name === root.controller.secondary ? Theme.background : Theme.textMuted; font.pixelSize: Theme.fontSize(10) }
                                     TapHandler {
@@ -454,7 +454,7 @@ PanelWindow {
 
                 Rectangle {
                     width: 100; height: 34
-                    radius: Theme.styledRadius(11, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     visible: root.page === 0
                     color: Theme.surfaceHover
                     Text { anchors.centerIn: parent; text: "Skip for now"; color: Theme.textMuted; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(10) }
@@ -463,7 +463,7 @@ PanelWindow {
                 Item { width: parent.width - 210; height: 1 }
                 Rectangle {
                     width: 100; height: 34
-                    radius: Theme.styledRadius(11, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: Theme.accent
                     opacity: root.controller.saving ? 0.5 : 1
                     Text { anchors.centerIn: parent; text: root.page === 3 ? "Finish" : "Continue"; color: Theme.background; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize(11); font.weight: Theme.strongWeight }

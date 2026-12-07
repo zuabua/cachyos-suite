@@ -65,8 +65,7 @@ StatusPill {
             Text {
                 anchors.centerIn: parent
                 text: root.levelSymbol
-                color: root.barStatusColor(!root.available ? Theme.textMuted
-                    : root.muted ? Theme.danger : root.boosted ? Theme.warning : Theme.sage)
+                color: root.barTextColor
                 font.family: Theme.monoFamily
                 font.weight: Theme.strongWeight
                 font.pixelSize: Theme.barFontSize(12)
@@ -80,9 +79,7 @@ StatusPill {
             verticalAlignment: Text.AlignVCenter
             horizontalAlignment: Text.AlignLeft
             text: root.levelLabel
-            color: Theme.monochromeBar ? root.barTextColor
-                : !root.available ? Theme.textMuted
-                : root.muted ? Theme.danger : root.boosted ? Theme.warning : Theme.textMuted
+            color: root.barTextColor
             font.family: Theme.monoFamily
             font.pixelSize: Theme.barFontSize(10)
             font.weight: feedbackPulse.running || root.muted || root.boosted

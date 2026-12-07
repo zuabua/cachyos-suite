@@ -20,7 +20,7 @@ Rectangle {
     }
 
     height: monitor.controllable ? 72 : 58
-    radius: Theme.styledRadius(12, Theme.radiusMedium)
+    radius: Theme.radiusMedium
     color: Theme.surface
     border.width: 1
     border.color: root.busy ? Theme.accentBorder : Theme.border

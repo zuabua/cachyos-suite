@@ -52,7 +52,7 @@ PanelWindow {
     exclusiveZone: 0
     color: "#720d0b0c"
     visible: false
-    WlrLayershell.namespace: Theme.monochromeBar ? "cozy-inbox-flat" : "cozy-inbox"
+    WlrLayershell.namespace: "cozy-inbox-flat"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
@@ -123,7 +123,7 @@ PanelWindow {
                         required property var modelData
                         width: (parent.width - Theme.spaceXs * 3) / 4
                         height: 30
-                        radius: Theme.styledRadius(10, Theme.radiusSmall)
+                        radius: Theme.radiusSmall
                         color: root.captureKind === modelData.value ? Theme.accentSoft : kindHover.hovered ? Theme.surfaceHover : "transparent"
                         border.width: root.captureKind === modelData.value ? 1 : 0
                         border.color: Theme.accentBorder
@@ -137,7 +137,7 @@ PanelWindow {
             Rectangle {
                 width: parent.width
                 height: 112
-                radius: Theme.styledRadius(14, Theme.radiusMedium)
+                radius: Theme.radiusMedium
                 color: Theme.surface
                 border.width: 1
                 border.color: captureInput.activeFocus ? Theme.accentBorder : Theme.border
@@ -186,7 +186,7 @@ PanelWindow {
                     id: saveButton
                     width: 92
                     height: 34
-                    radius: Theme.styledRadius(11, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: captureInput.text.trim().length > 0 && !root.controller.busy ? Theme.accent : Theme.surfaceHover
                     opacity: captureInput.text.trim().length > 0 && !root.controller.busy ? 1 : 0.55
                     Text { anchors.centerIn: parent; text: root.controller.busy ? "saving…" : "capture"; color: captureInput.text.trim().length > 0 && !root.controller.busy ? Theme.background : Theme.textMuted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize(10); font.weight: Theme.strongWeight }
@@ -221,7 +221,7 @@ PanelWindow {
                         required property var modelData
                         width: parent.width
                         height: 40
-                        radius: Theme.styledRadius(10, Theme.radiusSmall)
+                        radius: Theme.radiusSmall
                         color: captureHover.hovered ? Theme.surfaceHover : "transparent"
                         Text { anchors.left: parent.left; anchors.leftMargin: Theme.spaceSm; anchors.verticalCenter: parent.verticalCenter; width: 54; text: String(captureRow.modelData.kind || "note"); color: Theme.accent; font.family: Theme.monoFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(8) }
                         Text { anchors.left: parent.left; anchors.leftMargin: 68; anchors.right: deleteText.left; anchors.rightMargin: Theme.spaceSm; anchors.verticalCenter: parent.verticalCenter; text: String(captureRow.modelData.content || "").replace(/\s+/g, " "); elide: Text.ElideRight; color: Theme.text; font.family: Theme.fontFamily; font.weight: Theme.bodyWeight; font.pixelSize: Theme.fontSize(10) }

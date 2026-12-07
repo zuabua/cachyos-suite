@@ -16,7 +16,7 @@ StatusPill {
         id: clockText
         anchors.centerIn: parent
         text: Qt.formatDateTime(root.date, "ddd  HH:mm")
-        color: Theme.monochromeBar ? root.barTextColor : Theme.text
+        color: root.barTextColor
         font.family: Theme.fontFamily
         font.pixelSize: Theme.barFontSize(13)
         font.weight: Theme.strongWeight

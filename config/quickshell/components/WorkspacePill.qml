@@ -36,10 +36,10 @@ Rectangle {
     implicitHeight: active || occupied ? 28 : 24
     radius: active || occupied ? Theme.radiusSmall : Theme.radiusLarge
     color: active ? Theme.barAccent : (occupied
-        ? (Theme.monochromeBar ? Theme.withAlpha(root.barTextColor, "22") : Theme.accentSoft)
+        ? Theme.withAlpha(root.barTextColor, "22")
         : (hover.hovered ? Theme.surfaceHover : "transparent"))
     border.width: occupied && !active ? 1 : 0
-    border.color: Theme.monochromeBar ? root.barTextColor : Theme.sage
+    border.color: root.barTextColor
 
     Behavior on implicitWidth {
         NumberAnimation { duration: Theme.animationNormal; easing.type: Easing.OutCubic }
@@ -52,22 +52,21 @@ Rectangle {
         anchors.centerIn: parent
         // The occupancy marker adds visual weight below the label; a tiny
         // optical nudge keeps workspace numbers centered in the pill.
-        anchors.verticalCenterOffset: root.active || root.occupied ? 0 : 2
-        visible: !Theme.monochromeBar || !root.active
+        anchors.verticalCenterOffset: root.occupied ? 0 : 2
+        visible: !root.active
         text: root.workspaceId
-        color: root.active && !Theme.monochromeBar ? Theme.barActiveText
-            : Theme.monochromeBar ? root.barTextColor : Theme.textMuted
+        color: root.barTextColor
         font.family: Theme.monoFamily
         font.pixelSize: Theme.barFontSize(11)
-        font.weight: root.active ? Theme.strongWeight : Theme.mediumWeight
+        font.weight: Theme.mediumWeight
     }
 
     Rectangle {
         anchors.centerIn: parent
-        visible: Theme.monochromeBar && root.active
+        visible: root.active
         width: 10
         height: 10
-        radius: Theme.styledRadius(2, 0)
+        radius: 0
         color: root.barTextColor
     }
 

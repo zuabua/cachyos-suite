@@ -274,7 +274,7 @@ PopupWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 38
                     height: 38
-                    radius: Theme.styledRadius(13, Theme.radiusMedium)
+                    radius: Theme.radiusMedium
                     color: Theme.surfaceHover
 
                     Text {
@@ -334,7 +334,7 @@ PopupWindow {
                     width: parent.width
                     height: visible ? feedbackText.implicitHeight + Theme.spaceSm * 2 : 0
                     visible: !root.pipewireReady || root.feedback.length > 0
-                    radius: Theme.styledRadius(10, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: root.feedbackError || !root.pipewireReady ? Theme.surface : Theme.accentSoft
                     border.width: 1
                     border.color: root.feedbackError || !root.pipewireReady
@@ -397,7 +397,7 @@ PopupWindow {
                     y: volumeSlider.topPadding + volumeSlider.availableHeight / 2 - height / 2
                     width: 16
                     height: 16
-                    radius: Theme.styledRadius(8, Theme.radiusSmall)
+                    radius: Theme.radiusSmall
                     color: Theme.text
                     border.width: 3
                     border.color: Theme.accent

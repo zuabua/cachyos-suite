@@ -16,7 +16,7 @@ Rectangle {
 
     width: 100
     height: 52
-    radius: Theme.styledRadius(11, Theme.radiusSmall)
+    radius: Theme.radiusSmall
     color: hover.hovered ? Theme.surfaceHover : "transparent"
 
     Text {

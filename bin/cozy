@@ -110,7 +110,7 @@ show_status() {
         'Storage' "$(jq -r 'if .available or .mtpAvailable then "\((.volumes | length) + ((.phones // []) | length)) attached; automount " + (if .automount then "on" else "off" end) else "unavailable" end' <<<"${storage_json}")" \
         'Backup' "$(jq -r 'if .configured then "\(.availableSourceCount // 0)/\(.sourceCount // 0) source(s) available" else "not configured" end' <<<"${protect_json}")" \
         'Events' "$(jq -r '"\(.total // 0) retained; latest " + (.latest_event // "none")' <<<"${log_json}")" \
-        'Theme' "$(jq -r '(.style.name // "Cozy") + " · " + (.active.name // "unknown")' <<<"${theme_json}")" \
+        'Theme' "$(jq -r '.active.name // "unknown"' <<<"${theme_json}")" \
         'Idle' "${idle_display}" \
         'Setup' "$(jq -r 'if .completed then "complete" else "pending" end' <<<"${setup_json}")"
 }

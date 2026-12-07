@@ -125,7 +125,7 @@ PanelWindow {
     exclusiveZone: 0
     color: "#720d0b0c"
     visible: false
-    WlrLayershell.namespace: Theme.monochromeBar ? "cozy-keybinds-flat" : "cozy-keybinds"
+    WlrLayershell.namespace: "cozy-keybinds-flat"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
@@ -182,7 +182,7 @@ PanelWindow {
             Rectangle {
                 width: parent.width
                 height: 52
-                radius: Theme.styledRadius(17, Theme.radiusMedium)
+                radius: Theme.radiusMedium
                 color: Theme.surface
                 border.width: 1
                 border.color: searchInput.activeFocus ? Theme.accentBorder : Theme.border
@@ -255,7 +255,7 @@ PanelWindow {
                         required property string modelData
                         width: categoryText.implicitWidth + Theme.spaceLg
                         height: 27
-                        radius: Theme.styledRadius(13, Theme.radiusSmall)
+                        radius: Theme.radiusSmall
                         color: root.selectedCategory === modelData ? Theme.accentSoft
                             : categoryHover.hovered ? Theme.surfaceHover : "transparent"
                         border.width: 1
@@ -295,7 +295,7 @@ PanelWindow {
                     required property var modelData
                     width: bindingList.width
                     height: 52
-                    radius: Theme.styledRadius(14, Theme.radiusMedium)
+                    radius: Theme.radiusMedium
                     color: index === root.selectedIndex ? Theme.surfaceHover : "transparent"
                     border.width: 1
                     border.color: index === root.selectedIndex ? Theme.accentBorder : "transparent"
@@ -328,7 +328,7 @@ PanelWindow {
                         anchors.verticalCenter: parent.verticalCenter
                         width: chordText.implicitWidth + Theme.spaceLg
                         height: 28
-                        radius: Theme.styledRadius(9, Theme.radiusSmall)
+                        radius: Theme.radiusSmall
                         color: Theme.surface
                         border.width: 1
                         border.color: Theme.border

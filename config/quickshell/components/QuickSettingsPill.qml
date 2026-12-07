@@ -40,22 +40,7 @@ StatusPill {
                 width: 4
                 height: 4
                 radius: 2
-                color: {
-                    if (Theme.monochromeBar)
-                        return root.barTextColor;
-                    if (index === 0)
-                        return Theme.accent;
-                    if (index === 1 && root.controller.wifiPresent) {
-                        if (root.controller.wifiConnected)
-                            return Theme.blue;
-                        if (root.controller.wifiEnabled)
-                            return Theme.warning;
-                    }
-                    if (index === 2 && root.controller.bluetoothAvailable
-                            && root.controller.connectedBluetoothDevices > 0)
-                        return Theme.purple;
-                    return Theme.textMuted;
-                }
+                color: root.barTextColor
                 opacity: {
                     if (index === 1 && root.controller.wifiConnected)
                         return 0.45 + root.controller.wifiStrength / 100 * 0.55;
